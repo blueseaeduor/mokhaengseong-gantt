@@ -189,6 +189,7 @@ body.linking, body.linking *{cursor:crosshair !important; user-select:none}
 .row.l0 .nmtxt{font-weight:700}
 .row.l2 .nmtxt{color:var(--sub)}
 .row.dragging{opacity:.45}
+.row.dropinto{outline:2px solid var(--accent); outline-offset:-2px; background:color-mix(in srgb, var(--accent) 10%, transparent)}
 body.reordering, body.reordering *{cursor:grabbing !important; user-select:none}
 .dragghost{
   position:fixed; z-index:50; pointer-events:none; max-width:260px;
@@ -1781,7 +1782,7 @@ function buildRow(task, level, dw, tlw, today){
   return row;
 }
 
-/* ---------- 순서 바꾸기 (같은 단계 안에서 위아래) ---------- */
+/* ---------- 순서 바꾸기 · 다른 곳으로 옮기기 (이름을 잡고 끌기) ---------- */
 let justDragged = false, press = null, dropInfo = null, dropLine = null, ghost = null;
 const visibleSiblings = t => kidsOf(t.parent || 'root').filter(x => !filtering() || hasMatch(x));
 const blockOf = t => [t, ...descendants(t.id)];
@@ -1801,6 +1802,41 @@ function moveTask(task, target, before){
   state.tasks = arr;
   return true;
 }
+/* 다른 꿈일·목행성 안으로 옮기기: mode = 'before' | 'after'(대상과 같은 단계) | 'into'(대상의 맨 아래 칸으로) */
+function dropOk(task, target, mode){
+  if(!target || target === task) return false;
+  reindex();
+  const blk = blockOf(task);
+  if(blk.includes(target)) return false;
+  const parent = mode === 'into' ? target : (target.parent ? idx.id.get(target.parent) : null);
+  const newLv = parent ? levelOf(parent) + 1 : 0;
+  const depth = Math.max(...blk.map(levelOf)) - levelOf(task);
+  return newLv + depth <= MAX_LEVEL;
+}
+function moveTaskTo(task, target, mode){
+  if(!dropOk(task, target, mode)) return false;
+  reindex();
+  const blk = blockOf(task), ids = new Set(blk.map(x => x.id));
+  const oldParent = task.parent || null;
+  const newParent = mode === 'into' ? target.id : (target.parent || null);
+  const arr = state.tasks.filter(x => !ids.has(x.id));
+  let at;
+  if(mode === 'before') at = arr.indexOf(target);
+  else { const tb = blockOf(target).filter(x => !ids.has(x.id)); at = arr.indexOf(tb[tb.length - 1]) + 1; }
+  if(at < 0) return false;
+  task.parent = newParent;
+  arr.splice(at, 0, ...blk);
+  const same = oldParent === newParent && arr.every((x, i) => x === state.tasks[i]);
+  if(same){ return false; }
+  state.tasks = arr;
+  if(mode === 'into' && target.collapsed){ target.collapsed = false; }
+  reindex();
+  /* 위치가 바뀌어 포함 관계가 된 “앞선 일” 연결은 정리 */
+  let cut = 0;
+  state.tasks.forEach(t => { if(!t.dep) return; const keep = t.dep.filter(id => { const p = idx.id.get(id); return p && !isRelated(p, t); }); if(keep.length !== t.dep.length){ cut += t.dep.length - keep.length; if(keep.length) t.dep = keep; else delete t.dep; } });
+  if(cut) setTimeout(() => toast('위치가 바뀌어 포함 관계가 된 연결 ' + cut + '개를 정리했어요.'), 900);
+  return true;
+}
 function stepTask(task, dir){
   reindex();
   const sib = visibleSiblings(task), i = sib.indexOf(task), j = i + dir;
@@ -1813,22 +1849,30 @@ function stepTask(task, dir){
 }
 function rowEl(id){ return inner.querySelector(`.row[data-rid="${id}"]`); }
 function calcDrop(task, y){
-  const sib = visibleSiblings(task).filter(x => x !== task);
-  if(!sib.length) return null;
-  for(const s of sib){
-    const el = rowEl(s.id); if(!el) continue;
-    const r = el.getBoundingClientRect();
-    if(y < r.top + r.height / 2) return { target:s, before:true, y:r.top };
+  /* 커서가 올라간 줄을 찾고, 위쪽 1/4 = 그 앞, 아래쪽 1/4 = 그 뒤(같은 단계), 가운데 = 그 안으로 */
+  const mine = new Set(blockOf(task).map(x => x.id));
+  const rows = [...inner.querySelectorAll('.row[data-rid]')].filter(el => !mine.has(el.dataset.rid));
+  if(!rows.length) return null;
+  let el = rows.find(r => { const b = r.getBoundingClientRect(); return y >= b.top && y < b.bottom; });
+  if(!el){
+    const first = rows[0].getBoundingClientRect(), last = rows[rows.length - 1].getBoundingClientRect();
+    el = y < first.top ? rows[0] : rows[rows.length - 1];
   }
-  const s = sib[sib.length - 1];
-  let bottom = null;
-  blockOf(s).forEach(x => { const el = rowEl(x.id); if(el) bottom = el.getBoundingClientRect().bottom; });
-  if(bottom === null) return null;
-  return { target:s, before:false, y:bottom };
+  const t = idx.id.get(el.dataset.rid); if(!t) return null;
+  const b = el.getBoundingClientRect(), f = (y - b.top) / b.height;
+  let mode = f < .25 ? 'before' : f > .75 ? 'after' : 'into';
+  if(y < rows[0].getBoundingClientRect().top) mode = 'before';
+  if(mode === 'into' && !dropOk(task, t, 'into')) mode = f < .5 ? 'before' : 'after';
+  if(!dropOk(task, t, mode)) return null;
+  let ly = b.top;
+  if(mode === 'after'){ ly = b.bottom; blockOf(t).forEach(x => { const e2 = rowEl(x.id); if(e2) ly = Math.max(ly, e2.getBoundingClientRect().bottom); }); }
+  return { target:t, mode, y:ly, el };
 }
 function showDrop(info){
   dropInfo = info;
+  document.querySelectorAll('.row.dropinto').forEach(x => x.classList.remove('dropinto'));
   if(!info){ if(dropLine) dropLine.hidden = true; return; }
+  if(info.mode === 'into'){ info.el.classList.add('dropinto'); if(dropLine) dropLine.hidden = true; return; }
   if(!dropLine){ dropLine = h('div', {class:'dropline'}); inner.append(dropLine); }
   if(!dropLine.isConnected) inner.append(dropLine);
   dropLine.hidden = false;
@@ -1842,6 +1886,7 @@ function endPress(){
   document.removeEventListener('pointercancel', onPressCancel);
   document.body.classList.remove('reordering');
   document.querySelectorAll('.row.dragging').forEach(x => x.classList.remove('dragging'));
+  document.querySelectorAll('.row.dropinto').forEach(x => x.classList.remove('dropinto'));
   document.querySelectorAll('.nmtxt.held').forEach(x => x.classList.remove('held'));
   if(ghost){ ghost.remove(); ghost = null; }
   if(dropLine) dropLine.hidden = true;
@@ -1882,7 +1927,10 @@ function onPressUp(e){
   endPress();
   if(was){
     justDragged = true; setTimeout(() => { justDragged = false; }, 0);
-    if(info && moveTask(task, info.target, info.before)){ persist(); render(); toast('순서를 바꿨습니다.'); }
+    if(info){
+      const oldP = task.parent || null;
+      if(moveTaskTo(task, info.target, info.mode)){ persist(); render(); toast((task.parent || null) === oldP ? '순서를 바꿨습니다.' : `“${(info.mode === 'into' ? info.target : (idx.id.get(task.parent) || {})).name || '맨 위'}” 쪽으로 옮겼습니다.`); }
+    }
   }
   dropInfo = null;
 }
