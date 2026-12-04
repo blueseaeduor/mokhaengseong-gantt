@@ -276,7 +276,14 @@ body.reordering, body.reordering *{cursor:grabbing !important; user-select:none}
   position:absolute; left:calc(100% + 8px); top:0; height:100%; display:flex; align-items:center;
   font-size:12px; white-space:nowrap; pointer-events:none; color:var(--sub);
 }
-.bar .h{position:absolute; top:0; width:9px; height:100%; cursor:ew-resize; z-index:2}
+.bar .h{position:absolute; top:0; width:9px; height:100%; cursor:ew-resize; z-index:2; touch-action:none}
+@media (hover:none){
+  /* 휴대폰·태블릿: 마우스를 올릴 수 없으니 양 끝 조절 손잡이를 늘 보이게, 손가락으로 잡기 쉽게 넓게 */
+  .bar .h{width:20px}
+  .bar .h.l{left:-6px}
+  .bar .h.r{right:-6px}
+  .bar .h::after{content:""; position:absolute; top:22%; height:56%; left:8px; width:4px; border-radius:2px; background:var(--handle)}
+}
 .bar .h.l{left:-3px}
 .bar .h.r{right:-3px}
 .bar:hover .h::after{
@@ -2019,6 +2026,11 @@ function makeBar(task, level, isParent, dw){
 function startDrag(ev, task, mode, bar, dw, isParent){
   if(ev.button !== undefined && ev.button !== 0) return;
   ev.stopPropagation();
+  if(ev.pointerType === 'touch' && mode !== 'move'){   // 양 끝 손잡이는 바로 잡아 늘이고 줄임
+    ev.preventDefault();
+    beginDrag(ev, task, mode, bar, dw, isParent, ev.clientX, true);
+    return;
+  }
   if(ev.pointerType === 'touch'){
     /* 터치: 막대를 짧게 누르고 있으면 막대 이동, 바로 밀면 화면이 좌우로 스크롤 */
     let lx = ev.clientX, ly = ev.clientY, timer = null;
