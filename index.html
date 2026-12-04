@@ -338,7 +338,8 @@ body.reordering, body.reordering *{cursor:grabbing !important; user-select:none}
 .info dt{color:var(--sub); font-size:13px}
 .info dd{margin:0; min-width:0; overflow-wrap:anywhere; white-space:pre-wrap}
 .info{grid-template-columns:72px minmax(0,1fr)}
-textarea.finput{resize:vertical; line-height:1.5}
+textarea.finput{resize:vertical; line-height:1.5; min-height:7.5em}
+textarea.finput.grow{resize:none; overflow-y:hidden}
 .prog{display:flex; align-items:center; gap:10px}
 .pbar{flex:1; height:8px; border-radius:999px; background:var(--st-todo-bg); overflow:hidden}
 .pbar i{display:block; height:100%; border-radius:999px}
@@ -2279,7 +2280,14 @@ function buildEdit(t, isParent){
   }));
   const whoI = mkIn('e-who', {type:'text', value:x0.w || '', placeholder:'예: 푸른바다', maxlength:String(XCAP.w)});
   const hoursI = mkIn('e-hours', {type:'text', value:x0.h || '', placeholder:'예: 3시간', maxlength:String(XCAP.h)});
-  const area = (id, key, ph) => { const a = h('textarea', {id, class:'finput', rows:'3', maxlength:String(XCAP[key]), placeholder:ph}); a.value = x0[key] || ''; return a; };
+  /* 글 칸: 최소 4줄, 줄이 늘어날 때마다 아래로 자동으로 넓어짐 */
+  const grow = a => { a.style.height = 'auto'; const hh = a.scrollHeight; if(hh > 0) a.style.height = hh + 'px'; };
+  const area = (id, key, ph) => {
+    const a = h('textarea', {id, class:'finput grow', rows:'4', maxlength:String(XCAP[key]), placeholder:ph}); a.value = x0[key] || '';
+    a.addEventListener('input', () => grow(a)); a.addEventListener('focus', () => grow(a));
+    requestAnimationFrame(() => { grow(a); setTimeout(() => grow(a), 120); });
+    return a;
+  };
   const aimI = area('e-aim', 'a', '이 일을 하는 마음·목표 (Aim)');
   const refI = area('e-ref', 'f', '해보고 느낀 점·배운 점 (Reflect)');
   const memoI = area('e-memo', 'm', '꿈일을 자유롭게 적어 주세요');
