@@ -276,7 +276,7 @@ body.reordering, body.reordering *{cursor:grabbing !important; user-select:none}
   position:absolute; left:calc(100% + 8px); top:0; height:100%; display:flex; align-items:center;
   font-size:12px; white-space:nowrap; pointer-events:none; color:var(--sub);
 }
-.bar .h{position:absolute; top:0; width:9px; height:100%; cursor:ew-resize; z-index:2; touch-action:none}
+.bar .h{position:absolute; top:0; width:11px; height:100%; cursor:ew-resize; z-index:2; touch-action:none}
 @media (hover:none){
   /* 휴대폰·태블릿: 마우스를 올릴 수 없으니 양 끝 조절 손잡이를 늘 보이게, 손가락으로 잡기 쉽게 넓게 */
   .bar .h{width:20px}
@@ -286,9 +286,10 @@ body.reordering, body.reordering *{cursor:grabbing !important; user-select:none}
 }
 .bar .h.l{left:-3px}
 .bar .h.r{right:-3px}
-.bar:hover .h::after{
-  content:""; position:absolute; top:25%; height:50%; left:3px; width:3px; border-radius:2px; background:var(--handle);
+.bar .h::after{
+  content:""; position:absolute; top:22%; height:56%; left:2px; width:5px; border-radius:3px; background:var(--handle); opacity:.45;
 }
+.bar:hover .h::after,.bar.drag .h::after{opacity:1}
 .bar.drag{box-shadow:0 2px 8px var(--shadow)}
 
 .empty{padding:40px 16px; color:var(--sub); text-align:center}
@@ -844,11 +845,12 @@ const serverStore = (function(){
     });
     projects.forEach(p => {
       const lid = 'p' + p.id, m = meta[lid] || {};
-      const s = isDay(m.s) ? m.s : fmt(today);
+      const hasS = isDay(m.s);   // 직접 정한 기간이 없던 옛 상위 항목은 세부 항목 기준으로 채워짐 (rollup)
+      const s = hasS ? m.s : fmt(today);
       const e = (isDay(m.e) && m.e >= s) ? m.e : fmt(parse(s) + 6);
       const st = STATUS[m.t] ? m.t : 'todo';
       const pr = baseOf(st) === 'done' ? 100 : clamp(Math.round(Number(m.p) || 0), 0, 99);
-      tasks.push(withX({ id:lid, parent:null, name:p.name, start:s, end:e, status:st, progress:pr, collapsed:!!m.c }, m.x));
+      tasks.push(withX({ id:lid, parent:null, name:p.name, start:hasS ? s : '', end:hasS ? e : '', status:st, progress:pr, collapsed:!!m.c }, m.x));
       if(m.sm) tasks[tasks.length - 1].sm = 1;
       withFocus(tasks[tasks.length - 1], m);
       if(m.dp) tasks[tasks.length - 1].dep = cleanDep(m.dp, lid);
@@ -872,8 +874,7 @@ const serverStore = (function(){
       const cx = cleanX(t.x); if(cx) o.x = cx;
       if(t.dep && t.dep.length){ const ok = cleanDep(t.dep, t.id).filter(x => map.has(x)); if(ok.length) o.dp = ok; }
       if(t.fm > 0){ const f = cleanFocus(t.fm, t.fd); o.fm = f.fm; if(f.fd) o.fd = f.fd; }
-      if(rec.kind === 'p' && leaf){ o.s = t.start; o.e = t.end; o.t = t.status; }
-      else if(rec.kind === 'p' && t.sm) o.t = t.status;
+      if(rec.kind === 'p'){ o.s = t.start; o.e = t.end; if(leaf) o.t = t.status; else if(t.sm) o.t = t.status; }
       if(Object.keys(o).length) meta[rec.kind + rec.sid] = o;
     });
     /* 같은 단계 안에서의 순서 */
@@ -1104,7 +1105,8 @@ function renderFilter(){
 /* 세부 항목이 있는 상위 항목은 기간·진행률·상태를 자동으로 집계 */
 function rollup(t){
   const kids = kidsOf(t.id);
-  if(!kids.length) return;
+  const badDates = !t.start || !t.end || isNaN(parse(t.start)) || isNaN(parse(t.end));
+  if(!kids.length){ if(badDates){ t.start = fmt(today); t.end = fmt(today + 6); } return; }
   kids.forEach(rollup);
   let lo = Infinity, hi = -Infinity, wsum = 0, psum = 0;
   kids.forEach(k => {
@@ -1112,7 +1114,7 @@ function rollup(t){
     lo = Math.min(lo, s); hi = Math.max(hi, e);
     wsum += dur; psum += (k.progress || 0) * dur;
   });
-  t.start = fmt(lo); t.end = fmt(hi);
+  if(badDates){ t.start = fmt(lo); t.end = fmt(hi); }   // 기간은 직접 정한 값 유지(없을 때만 세부 항목 기준)
   t.progress = wsum ? Math.round(psum / wsum) : 0;
   if(t.sm && STATUS[t.status]) return;      // 직접 고른 상태는 세부 항목이 덮어쓰지 않음
   delete t.sm;
@@ -2014,7 +2016,7 @@ function makeBar(task, level, isParent, dw){
   const dot = h('div', {class:'lk', title:'끌어서 다른 항목에 놓으면 연결선이 생겨요 (뒤따르는 일)', 'aria-hidden':'true'});
   dot.addEventListener('pointerdown', ev => startLink(ev, task, dot));
   bar.append(dot);
-  if(!isParent){   // 상위 항목은 기간이 자동 계산되므로 양 끝 조절 없음
+  {   // 목행성·꿈일·세부 꿈일 모두 양 끝을 직접 조절
     const hl = h('div', {class:'h l'}), hr = h('div', {class:'h r'});
     bar.append(hl, hr);
     hl.addEventListener('pointerdown', ev => startDrag(ev, task, 'l', bar, dw, false));
@@ -2079,10 +2081,7 @@ function beginDrag(ev, task, mode, bar, dw, isParent, startX, touch){
     bar.removeEventListener('touchmove', block);
     bar.classList.remove('drag');
     if(!moved) return;
-    if(isParent){
-      const delta = s - s0;     // 상위 항목을 옮기면 모든 세부 항목이 함께 이동
-      descendants(task.id).forEach(d => { d.start = fmt(parse(d.start) + delta); d.end = fmt(parse(d.end) + delta); });
-    } else { task.start = fmt(s); task.end = fmt(e); }
+    task.start = fmt(s); task.end = fmt(e);   // 그 항목의 일정만 바뀜 (안의 항목은 그대로)
     persist(); render();
   };
   bar.addEventListener('pointermove', move);
@@ -2158,7 +2157,7 @@ function infoView(t, st, level, kids, isParent){
   add('뒤따르는 일', succs.length ? succs.map(x => x.name || '(이름 없음)').join(', ') : '—');
   return h('div', {class:'dsec', style:'display:flex;flex-direction:column;gap:18px'}, [
     dl,
-    isParent ? h('p', {class:'note'}, [txt('시작·종료·진행률은 세부 항목에서 자동으로 계산됩니다. 상태는 “수정”에서 직접 고를 수 있어요.')]) : null,
+    isParent ? h('p', {class:'note'}, [txt('진행률은 세부 항목에서 자동으로 계산됩니다. 시작·종료일과 상태는 “수정”에서 직접 바꿀 수 있어요.')]) : null,
     isParent ? kidList(kids, level) : null
   ]);
 }
@@ -2273,7 +2272,7 @@ function buildEdit(t, isParent){
     persist(); renderFilter();
   });
   const progI = mkIn('e-prog', {type:'number', min:'0', max:'100', value:String(t.progress ?? 0)});
-  if(isParent) [startI, endI, progI].forEach(x => { x.disabled = true; });
+  if(isParent) progI.disabled = true;
   const x0 = t.x || {};
   const prioS = h('select', {id:'e-prio', class:'finput'}, [['', '선택 안 함']].concat(Object.keys(PRIO).map(k => [k, PRIO[k]])).map(([k, l]) => {
     const o = h('option', {value:k}, [txt(l)]); if(k === (x0.r || '')) o.selected = true; return o;
@@ -2303,7 +2302,7 @@ function buildEdit(t, isParent){
     h('div', {class:'frow'}, [field('시작일', startI, 'e-start'), field('종료일', endI, 'e-end')]),
     h('div', {class:'frow'}, [field('상태', statusS, 'e-status'), field('진행률 (%)', progI, 'e-prog')]),
     smBox,
-    isParent ? h('p', {class:'note'}, [txt('시작일·종료일·진행률은 세부 항목에서 자동으로 계산됩니다. 상태는 직접 고르거나 “자동”으로 둘 수 있어요.')]) : null,
+    isParent ? h('p', {class:'note'}, [txt('시작일·종료일은 직접 정할 수 있고, 진행률은 세부 항목에서 자동으로 계산됩니다. 상태는 직접 고르거나 “자동”으로 둘 수 있어요.')]) : null,
     h('div', {class:'frow'}, [field('우선순위', prioS, 'e-prio'), field('담당', whoI, 'e-who')]),
     field('소요시간', hoursI, 'e-hours'),
     h('div', {class:'field'}, [h('span', {class:'flabel'}, [txt('앞선 일 (이 일보다 먼저 끝나야 하는 일 → 연결선)')]), depList, depSel]),
@@ -2313,15 +2312,18 @@ function buildEdit(t, isParent){
     err
   ]);
   function save(){
-    if(!isParent){
+    {
       if(!startI.value || !endI.value){ err.textContent = '시작일과 종료일을 입력해 주세요.'; return false; }
       if(parse(endI.value) < parse(startI.value)){ err.textContent = '종료일이 시작일보다 빠릅니다. 날짜를 다시 확인해 주세요.'; return false; }
-      t.start = startI.value; t.end = endI.value; t.status = statusS.value;
-      let p = clamp(Math.round(Number(progI.value) || 0), 0, 100);
-      if(baseOf(t.status) === 'done') p = 100; else if(p === 100) t.status = 'done';
-      t.progress = p;
-    } else if(statusS.value){ t.status = statusS.value; t.sm = 1; }
-    else delete t.sm;
+      t.start = startI.value; t.end = endI.value;
+      if(!isParent){
+        t.status = statusS.value;
+        let p = clamp(Math.round(Number(progI.value) || 0), 0, 100);
+        if(baseOf(t.status) === 'done') p = 100; else if(p === 100) t.status = 'done';
+        t.progress = p;
+      } else if(statusS.value){ t.status = statusS.value; t.sm = 1; }
+      else delete t.sm;
+    }
     t.name = nameI.value.trim();
     if(deps.length) t.dep = deps.slice(); else delete t.dep;
     const nx = cleanX({ r:prioS.value, w:whoI.value, h:hoursI.value, a:aimI.value, f:refI.value, m:memoI.value });
