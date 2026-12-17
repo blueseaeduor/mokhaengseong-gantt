@@ -189,6 +189,9 @@ body.linking, body.linking *{cursor:crosshair !important; user-select:none}
 .row.l0 .nmtxt{font-weight:700}
 .row.l2 .nmtxt{color:var(--sub)}
 .row.dragging{opacity:.45}
+.pillsel{appearance:none; -webkit-appearance:none; border:0; border-radius:999px; padding:3px 24px 3px 12px; font-size:12px; font-weight:700; cursor:pointer; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23555' stroke-width='1.6'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 9px center}
+.pillsel:hover{filter:brightness(.96)}
+.pillsel:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
 .row.dropinto{outline:2px solid var(--accent); outline-offset:-2px; background:color-mix(in srgb, var(--accent) 10%, transparent)}
 body.reordering, body.reordering *{cursor:grabbing !important; user-select:none}
 .dragghost{
@@ -2143,7 +2146,11 @@ function infoView(t, st, level, kids, isParent){
   add('시작', kDate(s));
   add('종료', kDate(e));
   add('기간', `${e - s + 1}일`);
-  add('상태', pill(st));
+  /* 상태는 누르면 바로 바꿀 수 있음 (수정 창을 열 필요 없음) */
+  const stSel = h('select', {class:'pillsel', 'aria-label':'상태 바꾸기', title:'눌러서 상태 바꾸기', style:`background-color:${st.bg};color:${st.ink}`},
+    Object.keys(STATUS).map(k => { const o = h('option', {value:k}, [txt(STATUS[k].label)]); if(k === t.status) o.selected = true; return o; }));
+  stSel.addEventListener('change', () => moveToStatus(t, stSel.value));
+  add('상태', stSel);
   add('진행률', progressEl(t.progress || 0, st));
   const x = t.x || {};
   add('우선순위', x.r ? PRIO[x.r] : '—');
