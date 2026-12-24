@@ -1079,10 +1079,8 @@ function visibleRows(){
       out.push({ t, level });
       if(runOpen.has(t.id)) out.push({ t, level, run:true });
       if(!t.collapsed || fxOn()) walk(t.id, level + 1);   // 검색·우선순위·담당 필터 중에만 접힌 항목 안의 결과도 표시 (상태 필터는 접기를 따름)
-      if(!fxOn() && !t.collapsed && level < MAX_LEVEL) out.push({ add:t, level:level + 1 });   // 펼친 항목 맨 아래의 “＋ 추가” 줄
     });
   })('root', 0);
-  if(!fxOn() && out.length) out.push({ add:null, level:0 });
   return out;
 }
 
