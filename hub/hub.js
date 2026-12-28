@@ -17,7 +17,7 @@
   const ago = (t) => { const s = Math.max(0, (Date.now() - t) / 1000); if (s < 60) return '방금'; if (s < 3600) return `${Math.floor(s / 60)}분 전`; if (s < 86400) return `${Math.floor(s / 3600)}시간 전`; return `${Math.floor(s / 86400)}일 전`; };
 
   const S = {
-    tab: 'today', status: null, boot: null, bootErr: '', jobs: [], templates: null,
+    tab: 'chat', status: null, boot: null, bootErr: '', jobs: [], templates: null,
     msgs: [], lastMsg: 0, waitingReply: {}, job: null, jobId: null, timers: {}, sending: false,
   };
 
