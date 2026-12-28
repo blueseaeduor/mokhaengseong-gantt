@@ -1,0 +1,296 @@
+// 드림퀘스트온 중심 서버 (허브)
+// - 목행성과 같은 주소(/api/hub/*)에서 돌아가고, 로그인은 통합 회원 시스템을 그대로 씁니다.
+// - 데이터는 Cloudflare D1(바인딩 이름 HUB)에 회원별로 저장합니다. 표는 처음 부를 때 자동으로 만듭니다.
+// - 휴대폰·웹(요청·승인) ↔ PC 실행기(드림퀘스트온 앱) 사이의 요청 큐와 작업 기록을 맡습니다.
+const PREFIX = '/api/hub/v1';
+const DEFAULT_ACCOUNT = 'https://goodgamedu-account-service.goodgamedu-account-service.workers.dev';
+const ONLINE_MS = 90 * 1000;          // 이 시간 안에 신호를 보낸 PC는 "켜짐"
+const MAX_JOB_BYTES = 900 * 1024;     // 작업 기록 한 건 최대 크기
+const MAX_TEXT = 20000;
+const REQUEST_KINDS = ['job.create', 'job.action', 'chat', 'template.list'];
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT, info TEXT, last_seen INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT, folder TEXT, rules TEXT, color TEXT, created INTEGER, updated INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, user TEXT NOT NULL, project_id TEXT, title TEXT, template TEXT, status TEXT, waiting INTEGER DEFAULT 0, summary TEXT, data TEXT, device TEXT, updated INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, user TEXT NOT NULL, kind TEXT, payload TEXT, status TEXT, result TEXT, device TEXT, created INTEGER, updated INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT NOT NULL, thread TEXT, role TEXT, text TEXT, meta TEXT, created INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS kv (user TEXT NOT NULL, k TEXT NOT NULL, v TEXT, updated INTEGER, PRIMARY KEY (user, k))`,
+  `CREATE INDEX IF NOT EXISTS jobs_user ON jobs (user, updated)`,
+  `CREATE INDEX IF NOT EXISTS req_user ON requests (user, status, created)`,
+  `CREATE INDEX IF NOT EXISTS msg_user ON messages (user, thread, created)`,
+  `CREATE INDEX IF NOT EXISTS dev_user ON devices (user)`,
+  `CREATE INDEX IF NOT EXISTS proj_user ON projects (user)`,
+];
+let schemaReady = null;
+
+const json = (status, obj) => new Response(JSON.stringify(obj), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+});
+const fail = (status, error, message) => json(status, { error, message });
+const now = () => Date.now();
+const uid = () => crypto.randomUUID();
+const str = (v, n = 200) => String(v == null ? '' : v).slice(0, n);
+const parse = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch (e) { return d; } };
+
+async function ensureSchema(db) {
+  if (!schemaReady) {
+    schemaReady = db.batch(SCHEMA.map((q) => db.prepare(q))).catch((e) => { schemaReady = null; throw e; });
+  }
+  return schemaReady;
+}
+
+// 통합 회원 시스템에 로그인 쿠키를 보여 주고 누구인지 확인
+async function whoAmI(request, env) {
+  const cookie = request.headers.get('Cookie') || '';
+  if (!cookie) return null;
+  const base = (env.ACCOUNT_SERVICE_URL || DEFAULT_ACCOUNT).replace(/\/$/, '');
+  const init = { method: 'GET', headers: { Cookie: cookie, Accept: 'application/json' } };
+  let res;
+  try {
+    res = env.ACCOUNT ? await env.ACCOUNT.fetch(new Request(base + '/v1/me', init)) : await fetch(base + '/v1/me', init);
+  } catch (e) { return { error: 'account_unreachable' }; }
+  if (!res.ok) return null;
+  let d = null;
+  try { d = await res.json(); } catch (e) { return null; }
+  const u = d && d.user;
+  if (!u) return null;
+  const id = str(u.id || u.userId || u.email, 120);
+  if (!id) return null;
+  return { id, name: str(u.name || u.email || '내 계정', 80) };
+}
+
+async function body(request) {
+  const text = await request.text();
+  if (text.length > MAX_JOB_BYTES + 4096) throw Object.assign(new Error('too_large'), { status: 413 });
+  return parse(text, {}) || {};
+}
+
+function jobRow(r, full) {
+  const o = {
+    id: r.id, projectId: r.project_id, title: r.title, template: r.template, status: r.status,
+    waiting: !!r.waiting, summary: parse(r.summary, {}), device: r.device, updated: r.updated,
+  };
+  if (full) o.data = parse(r.data, null);
+  return o;
+}
+const reqRow = (r) => ({
+  id: r.id, kind: r.kind, payload: parse(r.payload, {}), status: r.status, result: parse(r.result, null),
+  device: r.device, created: r.created, updated: r.updated,
+});
+const msgRow = (r) => ({ id: r.id, thread: r.thread, role: r.role, text: r.text, meta: parse(r.meta, {}), created: r.created });
+
+export async function onRequest({ request, env }) {
+  const url = new URL(request.url);
+  if (!url.pathname.startsWith(PREFIX)) return fail(404, 'not_found');
+  const parts = url.pathname.slice(PREFIX.length).split('/').filter(Boolean).map(decodeURIComponent);
+  const method = request.method;
+
+  // 쓰기 요청은 같은 주소에서 온 것만 (다른 사이트가 몰래 보내는 요청 막기)
+  if (method !== 'GET' && method !== 'HEAD') {
+    const origin = request.headers.get('Origin');
+    if (!origin || origin !== url.origin) return fail(403, 'bad_origin', '허용되지 않은 요청입니다.');
+  }
+
+  const me = await whoAmI(request, env);
+  if (me && me.error) return fail(502, 'account_unreachable', '회원 서버에 연결하지 못했습니다.');
+  if (!me) return fail(401, 'login_required', '로그인이 필요합니다.');
+
+  const db = env.HUB;
+  if (!db) return fail(503, 'hub_not_configured', '중심 서버 저장소(D1, 이름 HUB)가 아직 연결되지 않았습니다.');
+  try { await ensureSchema(db); } catch (e) { return fail(500, 'schema_failed', '저장소를 준비하지 못했습니다.'); }
+
+  const U = me.id;
+  try {
+    const [a, b, c] = parts;
+
+    // ---------- 상태 ----------
+    if (a === 'status' && method === 'GET') {
+      const { results } = await db.prepare('SELECT id, name, last_seen FROM devices WHERE user = ? ORDER BY last_seen DESC LIMIT 10').bind(U).all();
+      const t = now();
+      return json(200, {
+        ok: true, user: me, time: t,
+        devices: results.map((d) => ({ id: d.id, name: d.name, lastSeen: d.last_seen, online: t - (d.last_seen || 0) < ONLINE_MS })),
+      });
+    }
+
+    // ---------- PC 기기 신호 ----------
+    if (a === 'devices' && b === 'heartbeat' && method === 'POST') {
+      const p = await body(request);
+      const id = str(p.id, 80);
+      if (!id) return fail(400, 'bad_request');
+      await db.prepare(`INSERT INTO devices (id, user, name, info, last_seen) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, info = excluded.info, last_seen = excluded.last_seen WHERE devices.user = excluded.user`)
+        .bind(id, U, str(p.name || 'PC', 80), JSON.stringify(p.info || {}).slice(0, 4000), now()).run();
+      return json(200, { ok: true });
+    }
+
+    // ---------- 작은 설정 저장 (템플릿 목록 등 PC가 올려 두는 값) ----------
+    if (a === 'kv' && b) {
+      const k = str(b, 60);
+      if (method === 'GET') {
+        const r = await db.prepare('SELECT v, updated FROM kv WHERE user = ? AND k = ?').bind(U, k).first();
+        return json(200, { key: k, value: r ? parse(r.v, null) : null, updated: r ? r.updated : 0 });
+      }
+      if (method === 'PUT') {
+        const p = await body(request);
+        const v = JSON.stringify(p.value === undefined ? null : p.value);
+        if (v.length > 200000) return fail(413, 'too_large');
+        await db.prepare(`INSERT INTO kv (user, k, v, updated) VALUES (?, ?, ?, ?)
+          ON CONFLICT(user, k) DO UPDATE SET v = excluded.v, updated = excluded.updated`).bind(U, k, v, now()).run();
+        return json(200, { ok: true });
+      }
+    }
+
+    // ---------- 프로젝트 ----------
+    if (a === 'projects') {
+      if (!b && method === 'GET') {
+        const { results } = await db.prepare('SELECT * FROM projects WHERE user = ? ORDER BY updated DESC LIMIT 200').bind(U).all();
+        return json(200, { projects: results.map((r) => ({ id: r.id, name: r.name, folder: r.folder, rules: r.rules, color: r.color, updated: r.updated })) });
+      }
+      if (!b && method === 'POST') {
+        const p = await body(request);
+        const id = uid(); const t = now();
+        await db.prepare('INSERT INTO projects (id, user, name, folder, rules, color, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, U, str(p.name || '새 프로젝트', 80), str(p.folder, 400), str(p.rules, MAX_TEXT), str(p.color || '#278a73', 20), t, t).run();
+        return json(201, { id });
+      }
+      if (b && method === 'PATCH') {
+        const p = await body(request);
+        const cur = await db.prepare('SELECT * FROM projects WHERE id = ? AND user = ?').bind(b, U).first();
+        if (!cur) return fail(404, 'not_found');
+        await db.prepare('UPDATE projects SET name = ?, folder = ?, rules = ?, color = ?, updated = ? WHERE id = ? AND user = ?')
+          .bind(str(p.name ?? cur.name, 80), str(p.folder ?? cur.folder, 400), str(p.rules ?? cur.rules, MAX_TEXT), str(p.color ?? cur.color, 20), now(), b, U).run();
+        return json(200, { ok: true });
+      }
+      if (b && method === 'DELETE') {
+        await db.prepare('DELETE FROM projects WHERE id = ? AND user = ?').bind(b, U).run();
+        return json(200, { ok: true });
+      }
+    }
+
+    // ---------- 작업 (PC가 올리는 진행 기록) ----------
+    if (a === 'jobs') {
+      if (!b && method === 'GET') {
+        const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 40));
+        const { results } = await db.prepare('SELECT id, project_id, title, template, status, waiting, summary, device, updated FROM jobs WHERE user = ? ORDER BY updated DESC LIMIT ?').bind(U, limit).all();
+        return json(200, { jobs: results.map((r) => jobRow(r, false)) });
+      }
+      if (b && method === 'GET') {
+        const r = await db.prepare('SELECT * FROM jobs WHERE id = ? AND user = ?').bind(b, U).first();
+        if (!r) return fail(404, 'not_found', '작업을 찾지 못했습니다.');
+        return json(200, { job: jobRow(r, true) });
+      }
+      if (b && method === 'PUT') {
+        const p = await body(request);
+        const data = JSON.stringify(p.data || null);
+        if (data.length > MAX_JOB_BYTES) return fail(413, 'too_large', '작업 기록이 너무 큽니다.');
+        await db.prepare(`INSERT INTO jobs (id, user, project_id, title, template, status, waiting, summary, data, device, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, template = excluded.template, status = excluded.status,
+            waiting = excluded.waiting, summary = excluded.summary, data = excluded.data, device = excluded.device, updated = excluded.updated
+          WHERE jobs.user = excluded.user`)
+          .bind(str(b, 80), U, p.projectId ? str(p.projectId, 80) : null, str(p.title, 200), str(p.template, 80), str(p.status, 20),
+            p.waiting ? 1 : 0, JSON.stringify(p.summary || {}).slice(0, 8000), data, str(p.device, 80), now()).run();
+        return json(200, { ok: true });
+      }
+      if (b && method === 'DELETE') {
+        await db.prepare('DELETE FROM jobs WHERE id = ? AND user = ?').bind(b, U).run();
+        return json(200, { ok: true });
+      }
+    }
+
+    // ---------- 요청 큐 (휴대폰·웹 → PC 실행기) ----------
+    if (a === 'requests') {
+      if (!b && method === 'POST') {
+        const p = await body(request);
+        const kind = str(p.kind, 40);
+        if (!REQUEST_KINDS.includes(kind)) return fail(400, 'bad_kind', '알 수 없는 요청입니다.');
+        const id = uid(); const t = now();
+        await db.prepare('INSERT INTO requests (id, user, kind, payload, status, result, device, created, updated) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)')
+          .bind(id, U, kind, JSON.stringify(p.payload || {}).slice(0, 60000), 'new', t, t).run();
+        return json(201, { id });
+      }
+      if (!b && method === 'GET') {
+        const status = str(url.searchParams.get('status') || '', 20);
+        const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+        const q = status
+          ? db.prepare('SELECT * FROM requests WHERE user = ? AND status = ? ORDER BY created ASC LIMIT ?').bind(U, status, limit)
+          : db.prepare('SELECT * FROM requests WHERE user = ? ORDER BY created DESC LIMIT ?').bind(U, limit);
+        const { results } = await q.all();
+        return json(200, { requests: results.map(reqRow) });
+      }
+      if (b && !c && method === 'GET') {
+        const r = await db.prepare('SELECT * FROM requests WHERE id = ? AND user = ?').bind(b, U).first();
+        if (!r) return fail(404, 'not_found');
+        return json(200, { request: reqRow(r) });
+      }
+      if (b && c === 'take' && method === 'POST') {
+        const p = await body(request);
+        const r = await db.prepare(`UPDATE requests SET status = 'taken', device = ?, updated = ? WHERE id = ? AND user = ? AND status = 'new'`)
+          .bind(str(p.device, 80), now(), b, U).run();
+        return json(200, { taken: !!(r.meta && r.meta.changes) });
+      }
+      if (b && c === 'finish' && method === 'POST') {
+        const p = await body(request);
+        const status = p.status === 'failed' ? 'failed' : 'done';
+        await db.prepare('UPDATE requests SET status = ?, result = ?, updated = ? WHERE id = ? AND user = ?')
+          .bind(status, JSON.stringify(p.result || null).slice(0, 60000), now(), b, U).run();
+        return json(200, { ok: true });
+      }
+      if (b && c === 'cancel' && method === 'POST') {
+        await db.prepare(`UPDATE requests SET status = 'cancelled', updated = ? WHERE id = ? AND user = ? AND status = 'new'`).bind(now(), b, U).run();
+        return json(200, { ok: true });
+      }
+    }
+
+    // ---------- 대화 ----------
+    if (a === 'messages') {
+      if (!b && method === 'GET') {
+        const thread = str(url.searchParams.get('thread') || 'main', 60);
+        const after = Number(url.searchParams.get('after')) || 0;
+        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 60));
+        const q = after
+          ? db.prepare('SELECT * FROM messages WHERE user = ? AND thread = ? AND created > ? ORDER BY created ASC LIMIT ?').bind(U, thread, after, limit)
+          : db.prepare('SELECT * FROM (SELECT * FROM messages WHERE user = ? AND thread = ? ORDER BY created DESC LIMIT ?) ORDER BY created ASC').bind(U, thread, limit);
+        const { results } = await q.all();
+        return json(200, { messages: results.map(msgRow) });
+      }
+      if (!b && method === 'POST') {
+        const p = await body(request);
+        const role = ['user', 'assistant', 'system'].includes(p.role) ? p.role : 'user';
+        const text = str(p.text, MAX_TEXT).trim();
+        if (!text) return fail(400, 'empty');
+        const thread = str(p.thread || 'main', 60);
+        const id = uid(); const t = now();
+        const stmts = [db.prepare('INSERT INTO messages (id, user, thread, role, text, meta, created) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(id, U, thread, role, text, JSON.stringify(p.meta || {}).slice(0, 30000), t)];
+        let requestId = null;
+        if (role === 'user') {   // 사용자가 말하면 반장에게 일감으로 넘김
+          requestId = uid();
+          stmts.push(db.prepare('INSERT INTO requests (id, user, kind, payload, status, result, device, created, updated) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)')
+            .bind(requestId, U, 'chat', JSON.stringify({ messageId: id, thread, text }), 'new', t, t));
+        }
+        await db.batch(stmts);
+        return json(201, { id, requestId, created: t });
+      }
+      if (b && method === 'PATCH') {
+        const p = await body(request);
+        const cur = await db.prepare('SELECT meta FROM messages WHERE id = ? AND user = ?').bind(b, U).first();
+        if (!cur) return fail(404, 'not_found');
+        const meta = Object.assign(parse(cur.meta, {}), p.meta || {});
+        await db.prepare('UPDATE messages SET meta = ? WHERE id = ? AND user = ?').bind(JSON.stringify(meta).slice(0, 30000), b, U).run();
+        return json(200, { ok: true, meta });
+      }
+      if (!b && method === 'DELETE') {
+        const thread = str(url.searchParams.get('thread') || 'main', 60);
+        await db.prepare('DELETE FROM messages WHERE user = ? AND thread = ?').bind(U, thread).run();
+        return json(200, { ok: true });
+      }
+    }
+
+    return fail(404, 'not_found');
+  } catch (e) {
+    if (e && e.status === 413) return fail(413, 'too_large');
+    return fail(500, 'server_error', '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
+  }
+}

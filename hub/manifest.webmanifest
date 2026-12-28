@@ -1,0 +1,17 @@
+{
+  "id": "/hub/",
+  "name": "드림퀘스트온",
+  "short_name": "드림퀘스트온",
+  "description": "여러 AI와 함께 일하는 드림퀘스트온 — 오늘 할 일, 반장 AI 대화, 작업 승인",
+  "start_url": "/hub/?source=pwa",
+  "scope": "/hub/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#186254",
+  "lang": "ko",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

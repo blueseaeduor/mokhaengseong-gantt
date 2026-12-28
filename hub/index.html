@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>드림퀘스트온</title>
+<meta name="theme-color" content="#186254">
+<link rel="manifest" href="/hub/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="/hub/hub.css?v=1">
+</head>
+<body>
+<header class="top">
+  <div class="brand">드림퀘스트온</div>
+  <button class="pc" id="pcState" type="button" title="PC 실행기 상태"><span class="dot"></span><span id="pcLabel">확인 중</span></button>
+</header>
+<nav class="tabs" id="tabs">
+  <div class="tab-scroll">
+    <button data-tab="today" class="on" type="button">오늘</button>
+    <button data-tab="chat" type="button">대화</button>
+    <button data-tab="jobs" type="button">작업</button>
+  </div>
+  <button class="burger" id="burger" type="button" aria-label="전체 메뉴"><span></span><span></span><span></span></button>
+</nav>
+<div class="menu" id="menu" hidden>
+  <button data-tab="today" type="button">오늘</button>
+  <button data-tab="chat" type="button">대화 (반장 AI)</button>
+  <button data-tab="jobs" type="button">작업 목록</button>
+  <button id="newJobMenu" type="button">새 작업 맡기기</button>
+  <a href="/" target="_top">목행성 간트 열기</a>
+  <button id="clearChat" type="button">대화 기록 지우기</button>
+</div>
+<main id="view"><div class="loading">불러오는 중입니다…</div></main>
+<div class="sheet-back" id="sheetBack" hidden></div>
+<section class="sheet" id="sheet" hidden></section>
+<div class="toast" id="toast" hidden></div>
+<script src="/hub/hub.js?v=1"></script>
+</body>
+</html>
