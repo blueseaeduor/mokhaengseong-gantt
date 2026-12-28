@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>꿈문서</title>
+<meta name="theme-color" content="#186254">
+<link rel="manifest" href="/doc/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="/doc/doc.css?v=1">
+</head>
+<body>
+<header class="top" id="top">
+  <div class="brand">꿈문서<small>블록 + 자유 캔버스</small></div>
+  <span class="save" id="save"></span>
+</header>
+<nav class="tabs" style="position:relative">
+  <div class="scroll" id="tabs">
+    <button data-v="all" class="on" type="button">모든 문서</button>
+    <button data-v="recent" type="button">최근</button>
+    <button data-v="trash" type="button">휴지통</button>
+  </div>
+  <button class="burger" id="burger" type="button" aria-label="전체 메뉴"><span></span><span></span><span></span></button>
+  <div class="menu" id="menu" hidden>
+    <button id="mNew" type="button">새 문서 만들기</button>
+    <button data-v="all" type="button">모든 문서</button>
+    <button data-v="recent" type="button">최근 문서</button>
+    <button data-v="trash" type="button">휴지통</button>
+    <a href="/hub/" target="_top">드림퀘스트온 (대화·작업)</a>
+    <a href="/" target="_top">목행성 간트</a>
+  </div>
+</nav>
+<div class="wrap" id="wrap">
+  <aside class="list">
+    <div class="tools"><input id="q" type="search" placeholder="문서 찾기"><button class="btn" id="new" type="button">＋ 새 문서</button></div>
+    <div class="items" id="items"><div class="empty">불러오는 중입니다…</div></div>
+  </aside>
+  <section class="pane" id="pane"><div class="empty">왼쪽에서 문서를 고르거나 새 문서를 만들어 주세요.</div></section>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script src="/doc/kkum-md.js?v=1"></script>
+<script src="/doc/kkum-editor.js?v=1"></script>
+<script src="/doc/doc.js?v=1"></script>
+</body>
+</html>

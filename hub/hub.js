@@ -223,7 +223,7 @@
   }
 
   /* ---------- 대화 ---------- */
-  const KIND = { 'job.create': '작업 시작', 'job.action': '작업 조작', 'dream.create': '꿈일 만들기', 'dream.update': '꿈일 바꾸기' };
+  const KIND = { 'job.create': '작업 시작', 'job.action': '작업 조작', 'dream.create': '꿈일 만들기', 'dream.update': '꿈일 바꾸기', 'doc.create': '꿈문서 만들기' };
   function propHtml(m, p, i) {
     const st = (m.meta.states || {})[p.id || i];
     const stHtml = st === 'applied' ? `<div class="state ok">✓ ${m.meta.auto ? '알아서 반영했습니다' : '반영했습니다'}</div>`
@@ -231,6 +231,7 @@
         : st && st.indexOf('error:') === 0 ? `<div class="state err">반영하지 못했습니다: ${esc(st.slice(6))}</div>` : '';
     return `<div class="prop"><div class="kind">${esc(KIND[p.type] || p.type)}</div><div class="lab">${esc(p.label || '')}</div>
       ${p.detail ? `<div class="muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}
+      ${p.type === 'doc.create' && st === 'applied' ? `<a class="muted" href="/doc/">꿈문서에서 보기 →</a>` : ''}
       ${st && st.indexOf('error:') !== 0 ? stHtml : `${stHtml}<div class="btns"><button class="btn small" data-ap="${esc(m.id)}|${i}" type="button">승인</button><button class="btn plain small" data-de="${esc(m.id)}|${i}" type="button">거절</button></div>`}</div>`;
   }
   function renderChat() {
@@ -323,6 +324,11 @@
       await hub('POST', '/requests', { kind: 'job.action', payload: { jobId: p.jobId, type: p.action, text: p.text || '' } });
       return;
     }
+    if (p.type === 'doc.create') {
+      const content = window.KkumMD.fromMarkdown(p.markdown || '');
+      await hub('POST', '/docs', { title: p.title || '제목 없음', folder: p.folder || '', content, text: window.KkumMD.toText(content) });
+      return;
+    }
     if (!S.boot) await loadBoot();
     if (!S.boot) throw new Error('목행성을 불러오지 못했습니다.');
     if (p.type === 'dream.create') {
@@ -409,6 +415,7 @@
       if (show.files && show.files.length) h += `<div class="files">파일: ${show.files.slice(0, 20).map(esc).join(', ')}${show.files.length > 20 ? ' …' : ''}</div>`;
       if (show.qa && show.qa.length) h += `<div class="qa">${show.qa.slice(-3).map((x) => `<div class="q">Q. ${esc(x.q)}</div><div>${mdHtml(x.a)}</div>`).join('')}</div>`;
       h += '</div>';
+      if (show.output) h += `<div class="btns"><button class="btn line small" id="toDoc" type="button">꿈문서로 저장</button></div>`;
     }
     h += `<h2>단계</h2><div class="card"><ul class="steps">${steps.map((s, i) => {
       const ic = ICON[s.status] || ['', ''];
@@ -420,6 +427,14 @@
     }
     $('view').innerHTML = h;
     $('back').addEventListener('click', () => { S.jobId = null; S.job = null; render(); });
+    if ($('toDoc')) $('toDoc').addEventListener('click', async () => {
+      const content = window.KkumMD.fromMarkdown(show.output);
+      try {
+        const r = await hub('POST', '/docs', { title: `${j.title} — ${show.name}`, folder: j.title.slice(0, 60), content, text: window.KkumMD.toText(content) });
+        toast('꿈문서로 저장했습니다.');
+        setTimeout(() => { location.href = `/doc/${location.search.includes('embed=1') ? '?embed=1' : ''}#${r.id}`; }, 600);
+      } catch (e) { toast(e.message); }
+    });
     document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => jobAction(b.dataset.act, cur)));
   }
   function actionsHtml(j, d, cur) {
@@ -479,6 +494,7 @@
     render();
   }
   document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { S.jobId = null; go(b.dataset.tab); }));
+  document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { location.href = b.dataset.go + (location.search.includes('embed=1') ? '?embed=1' : ''); }));
   $('burger').addEventListener('click', () => { $('menu').hidden = !$('menu').hidden; });
   $('newJobMenu').addEventListener('click', () => { $('menu').hidden = true; newJobSheet(); });
   $('clearChat').addEventListener('click', async () => {

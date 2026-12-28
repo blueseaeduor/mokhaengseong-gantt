@@ -7,7 +7,13 @@ const DEFAULT_ACCOUNT = 'https://goodgamedu-account-service.goodgamedu-account-s
 const ONLINE_MS = 90 * 1000;          // 이 시간 안에 신호를 보낸 PC는 "켜짐"
 const MAX_JOB_BYTES = 900 * 1024;     // 작업 기록 한 건 최대 크기
 const MAX_TEXT = 20000;
+const MAX_DOC_BYTES = 950 * 1024;   // 꿈문서 한 개 최대 크기(그림 포함)
 const REQUEST_KINDS = ['job.create', 'job.action', 'chat', 'template.list'];
+const docRow = (r, full) => {
+  const o = { id: r.id, title: r.title, folder: r.folder || '', mokProject: r.mok_project, version: r.version, deleted: !!r.deleted, created: r.created, updated: r.updated };
+  if (full) { o.content = parse(r.content, null); o.text = r.text || ''; } else o.snippet = String(r.snippet || '').slice(0, 160);
+  return o;
+};
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user TEXT NOT NULL, name TEXT, info TEXT, last_seen INTEGER)`,
@@ -16,6 +22,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, user TEXT NOT NULL, kind TEXT, payload TEXT, status TEXT, result TEXT, device TEXT, created INTEGER, updated INTEGER)`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, user TEXT NOT NULL, thread TEXT, role TEXT, text TEXT, meta TEXT, created INTEGER)`,
   `CREATE TABLE IF NOT EXISTS kv (user TEXT NOT NULL, k TEXT NOT NULL, v TEXT, updated INTEGER, PRIMARY KEY (user, k))`,
+  `CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, user TEXT NOT NULL, title TEXT, folder TEXT, mok_project INTEGER, content TEXT, text TEXT, version INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS docs_user ON docs (user, deleted, updated)`,
   `CREATE INDEX IF NOT EXISTS jobs_user ON jobs (user, updated)`,
   `CREATE INDEX IF NOT EXISTS req_user ON requests (user, status, created)`,
   `CREATE INDEX IF NOT EXISTS msg_user ON messages (user, thread, created)`,
@@ -195,6 +203,67 @@ export async function onRequest({ request, env }) {
       }
       if (b && method === 'DELETE') {
         await db.prepare('DELETE FROM jobs WHERE id = ? AND user = ?').bind(b, U).run();
+        return json(200, { ok: true });
+      }
+    }
+
+    // ---------- 꿈문서 ----------
+    if (a === 'docs') {
+      if (!b && method === 'GET') {
+        const q = str(url.searchParams.get('q') || '', 100).trim();
+        const folder = url.searchParams.get('folder');
+        const trash = url.searchParams.get('trash') === '1' ? 1 : 0;
+        const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || 200));
+        let sql = 'SELECT id, title, folder, mok_project, version, deleted, created, updated, substr(text, 1, 200) AS snippet FROM docs WHERE user = ? AND deleted = ?';
+        const args = [U, trash];
+        if (folder != null) { sql += ' AND folder = ?'; args.push(str(folder, 80)); }
+        if (q) {
+          const words = q.split(/\s+/).filter(Boolean).slice(0, 5);
+          for (const w of words) { sql += ' AND (title LIKE ? OR text LIKE ?)'; args.push(`%${w}%`, `%${w}%`); }
+        }
+        sql += ' ORDER BY updated DESC LIMIT ?'; args.push(limit);
+        const { results } = await db.prepare(sql).bind(...args).all();
+        if (q) {   // 찾은 낱말 둘레를 미리보기로
+          const w = q.split(/\s+/)[0];
+          for (const r of results) {
+            const full = await db.prepare('SELECT text FROM docs WHERE id = ?').bind(r.id).first();
+            const t = (full && full.text) || ''; const i = t.indexOf(w);
+            if (i > 40) r.snippet = '…' + t.slice(i - 40, i + 120);
+          }
+        }
+        return json(200, { docs: results.map((r) => docRow(r, false)) });
+      }
+      if (!b && method === 'POST') {
+        const p = await body(request);
+        const content = JSON.stringify(p.content || { version: 1, blocks: [] });
+        if (content.length > MAX_DOC_BYTES) return fail(413, 'too_large', '문서가 너무 큽니다. 그림을 줄여 주세요.');
+        const id = uid(); const t = now();
+        await db.prepare('INSERT INTO docs (id, user, title, folder, mok_project, content, text, version, deleted, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)')
+          .bind(id, U, str(p.title || '제목 없음', 200), str(p.folder, 80), p.mokProject ? Number(p.mokProject) : null, content, str(p.text, 200000), t, t).run();
+        return json(201, { id, version: 1, updated: t });
+      }
+      if (b && method === 'GET') {
+        const r = await db.prepare('SELECT * FROM docs WHERE id = ? AND user = ?').bind(b, U).first();
+        if (!r) return fail(404, 'not_found', '문서를 찾지 못했습니다.');
+        return json(200, { doc: docRow(r, true) });
+      }
+      if (b && method === 'PUT') {
+        const p = await body(request);
+        const cur = await db.prepare('SELECT version, title, folder, mok_project, content, text, deleted FROM docs WHERE id = ? AND user = ?').bind(b, U).first();
+        if (!cur) return fail(404, 'not_found', '문서를 찾지 못했습니다.');
+        if (p.baseVersion && Number(p.baseVersion) !== cur.version) {
+          return json(409, { error: 'conflict', message: '다른 곳에서 먼저 고쳤습니다.', version: cur.version });
+        }
+        const content = p.content !== undefined ? JSON.stringify(p.content) : cur.content;
+        if (content.length > MAX_DOC_BYTES) return fail(413, 'too_large', '문서가 너무 큽니다. 그림을 줄여 주세요.');
+        const t = now(); const v = cur.version + 1;
+        await db.prepare('UPDATE docs SET title = ?, folder = ?, mok_project = ?, content = ?, text = ?, deleted = ?, version = ?, updated = ? WHERE id = ? AND user = ?')
+          .bind(str(p.title ?? cur.title, 200), str(p.folder ?? cur.folder, 80), p.mokProject !== undefined ? (p.mokProject ? Number(p.mokProject) : null) : cur.mok_project,
+            content, p.text !== undefined ? str(p.text, 200000) : cur.text, p.deleted !== undefined ? (p.deleted ? 1 : 0) : cur.deleted, v, t, b, U).run();
+        return json(200, { ok: true, version: v, updated: t });
+      }
+      if (b && method === 'DELETE') {   // 휴지통에 있는 문서만 완전히 지움
+        await db.prepare('DELETE FROM docs WHERE id = ? AND user = ? AND deleted = 1').bind(b, U).run();
         return json(200, { ok: true });
       }
     }
