@@ -472,6 +472,57 @@
     setTimeout(() => { if (S.jobId) openJob(S.jobId); }, pcOnline() ? 5000 : 800);
   }
 
+  /* ---------- 통합 검색 ---------- */
+  function renderSearch() {
+    const v = $('view');
+    v.innerHTML = `<input class="i" id="sq" type="search" placeholder="문서·대화·작업·꿈일에서 찾기" value="${esc(S.sq || '')}"><div id="sr" style="margin-top:12px"></div>`;
+    const q = $('sq');
+    let t = null;
+    q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => doSearch(q.value.trim()), 300); });
+    if (S.sq) doSearch(S.sq); else $('sr').innerHTML = '<div class="muted">꿈문서, 반장과 나눈 대화, 작업, 목행성 꿈일을 한 번에 찾습니다. 가져온 ChatGPT·Claude 대화도 꿈문서로 들어 있어 함께 찾습니다.</div>';
+    setTimeout(() => q.focus(), 50);
+  }
+  async function doSearch(q) {
+    S.sq = q; const box = $('sr'); if (!box) return;
+    if (!q) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="muted">찾는 중입니다…</div>';
+    let res = [];
+    try { res = (await hub('GET', `/search?q=${encodeURIComponent(q)}`)).results || []; } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+    if (!S.boot) await loadBoot();
+    const dreams = ((S.boot && S.boot.dreams) || []).filter((d) => (d.title + ' ' + (d.note || '')).includes(q)).slice(0, 15)
+      .map((d) => ({ type: 'dream', id: d.id, title: d.title, sub: `${md(day(d.starts_at))}~${md(day(d.ends_at))} · ${d.status || ''}`, snippet: d.note || '' }));
+    const all = [...res.filter((r) => r.type === 'doc'), ...dreams, ...res.filter((r) => r.type !== 'doc')];
+    const L = { doc: '꿈문서', job: '작업', message: '대화', dream: '꿈일' };
+    box.innerHTML = all.length ? all.map((r, i) => `<div class="card tap" data-r="${i}"><div class="row"><div class="grow"><div class="title">${esc(r.title || '')}</div>
+      <div class="muted">${esc(r.sub || '')}${r.snippet ? ` · ${esc(String(r.snippet).replace(/\n/g, ' ').slice(0, 140))}` : ''}</div></div><span class="chip">${L[r.type]}</span></div></div>`).join('')
+      : '<div class="muted">찾는 내용이 없습니다.</div>';
+    box.querySelectorAll('[data-r]').forEach((el) => el.addEventListener('click', () => {
+      const r = all[Number(el.dataset.r)];
+      if (r.type === 'doc') location.href = `/doc/${location.search.includes('embed=1') ? '?embed=1' : ''}#${r.id}`;
+      else if (r.type === 'job') openJob(r.id);
+      else if (r.type === 'dream') dreamSheet(r.id);
+      else go('chat');
+    }));
+  }
+
+  /* ---------- 내 계정·데이터 ---------- */
+  async function accountSheet() {
+    let acc = null; try { acc = (await hub('GET', '/account')).account; } catch (e) { /* */ }
+    const plan = acc ? ({ trial: '체험', owner: '운영자', basic: '기본', pro: '프로' }[acc.plan] || acc.plan) : '-';
+    sheet(`<h3>내 계정·데이터</h3><div class="muted">${esc(S.status && S.status.user ? S.status.user.name : '')} · 요금제: ${esc(plan)}${acc && acc.plan === 'trial' ? ` (체험 ${new Date(acc.trialUntil).toLocaleDateString('ko-KR')}까지)` : ''}</div>
+      <p class="muted">요금 결제는 아직 연결되지 않았습니다. 지금은 모든 기능을 제한 없이 씁니다.</p>
+      <div class="btns"><a class="btn line" href="/api/hub/v1/account/export" download>내 데이터 내려받기</a></div>
+      <label class="f">모든 데이터 지우기 (되돌릴 수 없음)</label><input class="i" id="delC" placeholder="모두 지우기 라고 적어 주세요">
+      <div class="btns"><button class="btn danger" id="delGo" type="button">드림퀘스트온 데이터 모두 지우기</button><button class="btn plain" id="accX" type="button">닫기</button></div>
+      <p class="muted">목행성 일정과 회원 정보는 지우지 않습니다. 작업·대화·꿈문서·설정만 지웁니다.</p>`, () => {
+      $('accX').addEventListener('click', closeSheet);
+      $('delGo').addEventListener('click', async () => {
+        if ($('delC').value.trim() !== '모두 지우기') { toast('확인 문구를 정확히 적어 주세요.'); return; }
+        try { await hub('POST', '/account/delete', { confirm: '모두 지우기' }); toast('모두 지웠습니다.'); closeSheet(); S.msgs = []; S.jobs = []; refreshAll(); } catch (e) { toast(e.message); }
+      });
+    });
+  }
+
   /* ---------- 화면 전환·새로고침 ---------- */
   function markTabs() {
     document.querySelectorAll('.tab-scroll [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === S.tab));
@@ -486,6 +537,7 @@
     if (S.tab === 'today') return renderToday();
     if (S.tab === 'chat') return renderChat();
     if (S.tab === 'jobs') return S.jobId && S.job ? renderJob() : renderJobs();
+    if (S.tab === 'search') return renderSearch();
   }
   function go(tab) {
     S.tab = tab; S.jobId = tab === 'jobs' ? S.jobId : null;
@@ -497,6 +549,7 @@
   document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { location.href = b.dataset.go + (location.search.includes('embed=1') ? '?embed=1' : ''); }));
   $('burger').addEventListener('click', () => { $('menu').hidden = !$('menu').hidden; });
   $('newJobMenu').addEventListener('click', () => { $('menu').hidden = true; newJobSheet(); });
+  $('myData').addEventListener('click', () => { $('menu').hidden = true; accountSheet(); });
   $('clearChat').addEventListener('click', async () => {
     $('menu').hidden = true;
     if (!confirm('반장과 나눈 대화 기록을 모두 지울까요?')) return;
@@ -513,7 +566,7 @@
       if (S.tab === 'today') await loadBoot();
       if (S.tab === 'chat') await loadMsgs();
       if (S.jobId) { const d = await hub('GET', `/jobs/${encodeURIComponent(S.jobId)}`); S.job = d.job; }
-      const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && S.tab !== 'chat';
+      const typing = (document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && S.tab !== 'chat') || S.tab === 'search';
       if (!typing && $('sheet').hidden) render();
     } catch (e) { if (e.status === 401) location.reload(); }
   }
@@ -556,7 +609,7 @@
     }
     await Promise.all([loadJobs().catch(() => {}), loadBoot()]);
     const want = new URLSearchParams(location.search).get('tab');
-    if (want && ['today', 'chat', 'jobs'].includes(want)) S.tab = want;
+    if (want && ['today', 'chat', 'jobs', 'search'].includes(want)) S.tab = want;
     if (S.tab === 'chat') await loadMsgs(true).catch(() => {});
     render(); schedule();
   }

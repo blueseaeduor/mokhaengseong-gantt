@@ -24,6 +24,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS kv (user TEXT NOT NULL, k TEXT NOT NULL, v TEXT, updated INTEGER, PRIMARY KEY (user, k))`,
   `CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, user TEXT NOT NULL, title TEXT, folder TEXT, mok_project INTEGER, content TEXT, text TEXT, version INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)`,
   `CREATE INDEX IF NOT EXISTS docs_user ON docs (user, deleted, updated)`,
+  `CREATE TABLE IF NOT EXISTS accounts (user TEXT PRIMARY KEY, plan TEXT, trial_until INTEGER, created INTEGER)`,
   `CREATE INDEX IF NOT EXISTS jobs_user ON jobs (user, updated)`,
   `CREATE INDEX IF NOT EXISTS req_user ON requests (user, status, created)`,
   `CREATE INDEX IF NOT EXISTS msg_user ON messages (user, thread, created)`,
@@ -205,6 +206,51 @@ export async function onRequest({ request, env }) {
         await db.prepare('DELETE FROM jobs WHERE id = ? AND user = ?').bind(b, U).run();
         return json(200, { ok: true });
       }
+    }
+
+    // ---------- 통합 검색 (문서·대화·작업) ----------
+    if (a === 'search' && method === 'GET') {
+      const q = str(url.searchParams.get('q') || '', 100).trim();
+      if (!q) return json(200, { results: [] });
+      const like = `%${q}%`;
+      const [docs, msgs, jobs] = await Promise.all([
+        db.prepare("SELECT id, title, folder, updated, instr(text, ?) AS pos, text FROM docs WHERE user = ? AND deleted = 0 AND (title LIKE ? OR text LIKE ?) ORDER BY updated DESC LIMIT 30").bind(q, U, like, like).all(),
+        db.prepare("SELECT id, role, text, created FROM messages WHERE user = ? AND text LIKE ? ORDER BY created DESC LIMIT 20").bind(U, like).all(),
+        db.prepare("SELECT id, title, status, summary, updated FROM jobs WHERE user = ? AND (title LIKE ? OR summary LIKE ?) ORDER BY updated DESC LIMIT 20").bind(U, like, like).all(),
+      ]);
+      const around = (t, i) => { t = String(t || ''); if (i <= 0) return t.slice(0, 140); return (i > 50 ? '…' : '') + t.slice(Math.max(0, i - 50), i + 100); };
+      const results = [
+        ...docs.results.map((r) => ({ type: 'doc', id: r.id, title: r.title, sub: r.folder || '', snippet: around(r.text, (r.pos || 0) - 1), time: r.updated })),
+        ...jobs.results.map((r) => ({ type: 'job', id: r.id, title: r.title, sub: r.status, snippet: '', time: r.updated })),
+        ...msgs.results.map((r) => ({ type: 'message', id: r.id, title: r.role === 'user' ? '내가 한 말' : '반장의 답', sub: '', snippet: around(r.text, String(r.text).indexOf(q)), time: r.created })),
+      ];
+      return json(200, { results });
+    }
+
+    // ---------- 내 데이터 내보내기·지우기 (판매 버전 개인정보) ----------
+    if (a === 'account' && b === 'export' && method === 'GET') {
+      const tables = ['projects', 'jobs', 'requests', 'messages', 'docs', 'kv', 'devices'];
+      const out = { exportedAt: new Date().toISOString(), user: me };
+      for (const t of tables) { const { results } = await db.prepare(`SELECT * FROM ${t} WHERE user = ?`).bind(U).all(); out[t] = results; }
+      return new Response(JSON.stringify(out, null, 1), { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="dreamquest-export.json"', 'Cache-Control': 'no-store' } });
+    }
+    if (a === 'account' && b === 'delete' && method === 'POST') {
+      const p = await body(request);
+      if (p.confirm !== '모두 지우기') return fail(400, 'confirm_required', '확인 문구가 맞지 않습니다.');
+      const tables = ['projects', 'jobs', 'requests', 'messages', 'docs', 'kv', 'devices', 'accounts'];
+      await db.batch(tables.map((t) => db.prepare(`DELETE FROM ${t} WHERE user = ?`).bind(U)));
+      return json(200, { ok: true });
+    }
+
+    // ---------- 요금제 정보 (결제 연동 전: 보기만) ----------
+    if (a === 'account' && !b && method === 'GET') {
+      let acc = await db.prepare('SELECT * FROM accounts WHERE user = ?').bind(U).first();
+      if (!acc) {
+        const t = now();
+        await db.prepare('INSERT OR IGNORE INTO accounts (user, plan, trial_until, created) VALUES (?, ?, ?, ?)').bind(U, 'trial', t + 30 * 86400000, t).run();
+        acc = { user: U, plan: 'trial', trial_until: t + 30 * 86400000, created: t };
+      }
+      return json(200, { account: { plan: acc.plan, trialUntil: acc.trial_until, created: acc.created, enforce: false } });
     }
 
     // ---------- 꿈문서 ----------

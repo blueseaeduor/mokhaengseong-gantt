@@ -9,7 +9,7 @@
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="/hub/hub.css?v=3">
+<link rel="stylesheet" href="/hub/hub.css?v=4">
 </head>
 <body>
 <header class="top">
@@ -21,6 +21,7 @@
     <button data-tab="chat" class="on" type="button">대화</button>
     <button data-tab="today" type="button">오늘</button>
     <button data-tab="jobs" type="button">작업</button>
+    <button data-tab="search" type="button">찾기</button>
     <button data-go="/doc/" type="button">꿈문서</button>
   </div>
   <button class="burger" id="burger" type="button" aria-label="전체 메뉴"><span></span><span></span><span></span></button>
@@ -32,13 +33,15 @@
   <button id="newJobMenu" type="button">새 작업 맡기기</button>
   <a href="/doc/" target="_top">꿈문서 (문서함)</a>
   <a href="/" target="_top">목행성 간트 열기</a>
+  <button data-tab="search" type="button">통합 검색</button>
   <button id="clearChat" type="button">대화 기록 지우기</button>
+  <button id="myData" type="button">내 계정·데이터</button>
 </div>
 <main id="view"><div class="loading">불러오는 중입니다…</div></main>
 <div class="sheet-back" id="sheetBack" hidden></div>
 <section class="sheet" id="sheet" hidden></section>
 <div class="toast" id="toast" hidden></div>
 <script src="/doc/kkum-md.js?v=1"></script>
-<script src="/hub/hub.js?v=4"></script>
+<script src="/hub/hub.js?v=5"></script>
 </body>
 </html>
