@@ -125,3 +125,7 @@ textarea.i{min-height:88px;resize:vertical}
 @media (min-width:900px){
   main{padding-top:24px}
 }
+
+.autobar{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px 8px 14px;margin-bottom:12px;font-size:13px;color:var(--sub)}
+.autobar b{color:var(--ink)}
+.autobar .btn{flex:none}

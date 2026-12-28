@@ -226,17 +226,20 @@
   const KIND = { 'job.create': '작업 시작', 'job.action': '작업 조작', 'dream.create': '꿈일 만들기', 'dream.update': '꿈일 바꾸기' };
   function propHtml(m, p, i) {
     const st = (m.meta.states || {})[p.id || i];
-    const stHtml = st === 'applied' ? '<div class="state ok">✓ 반영했습니다</div>'
+    const stHtml = st === 'applied' ? `<div class="state ok">✓ ${m.meta.auto ? '알아서 반영했습니다' : '반영했습니다'}</div>`
       : st === 'declined' ? '<div class="state no">거절했습니다</div>'
         : st && st.indexOf('error:') === 0 ? `<div class="state err">반영하지 못했습니다: ${esc(st.slice(6))}</div>` : '';
     return `<div class="prop"><div class="kind">${esc(KIND[p.type] || p.type)}</div><div class="lab">${esc(p.label || '')}</div>
-      ${p.detail ? `<div class="muted">${esc(p.detail)}</div>` : ''}
+      ${p.detail ? `<div class="muted" style="white-space:pre-wrap">${esc(p.detail)}</div>` : ''}
       ${st && st.indexOf('error:') !== 0 ? stHtml : `${stHtml}<div class="btns"><button class="btn small" data-ap="${esc(m.id)}|${i}" type="button">승인</button><button class="btn plain small" data-de="${esc(m.id)}|${i}" type="button">거절</button></div>`}</div>`;
   }
   function renderChat() {
     const v = $('view');
-    let h = '<div class="chat" id="chatList">';
-    if (!S.msgs.length) h += `<div class="msg system">반장 AI에게 무엇이든 말해 보세요. 예) "이번 주 노리담 꿈일 정리해 줘", "다이즐 한의원 제안서 써 줘", "색칠공부 꿈일을 다음 주로 미뤄 줘"</div>`;
+    const auto = !(S.prefs && S.prefs.autoApply === false);
+    let h = `<div class="autobar"><span>${auto ? '반장이 일정 배치와 작업 시작까지 <b>알아서 반영</b>합니다.' : '반장의 제안은 <b>승인한 것만</b> 반영합니다.'}</span>
+      <button class="btn plain small" id="autoT" type="button">${auto ? '승인 후 반영으로' : '알아서 반영으로'}</button></div>`;
+    h += '<div class="chat" id="chatList">';
+    if (!S.msgs.length) h += `<div class="msg system">해야 할 일을 말하면 반장이 목행성 어디에 언제 넣을지 정하고, AI 팀에게 일을 나눠 맡깁니다. 예) "다이즐 한의원 제안서 금요일까지 써 줘", "노리담 색칠공부 강아지 6종 만들어 줘", "색칠공부 꿈일을 다음 주로 미뤄 줘"</div>`;
     for (const m of S.msgs) {
       if (m.role === 'user') { h += `<div class="msg user">${esc(m.text)}</div>`; continue; }
       if (m.role === 'system') { h += `<div class="msg system">${esc(m.text)}</div>`; continue; }
@@ -257,11 +260,19 @@
       ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && window.innerWidth > 700) { e.preventDefault(); sendSay(); } });
       $('sayGo').addEventListener('click', sendSay);
     }
+    $('autoT').addEventListener('click', async () => {
+      const next = { ...(S.prefs || {}), autoApply: !auto };
+      try { await hub('PUT', '/kv/prefs', { value: next }); S.prefs = next; toast(next.autoApply ? '이제 반장이 알아서 반영합니다.' : '이제 승인한 제안만 반영합니다.'); renderChat(); } catch (e) { toast(e.message); }
+    });
     v.querySelectorAll('[data-ap]').forEach((b) => b.addEventListener('click', () => applyProposal(b, b.dataset.ap, true)));
     v.querySelectorAll('[data-de]').forEach((b) => b.addEventListener('click', () => applyProposal(b, b.dataset.de, false)));
     requestAnimationFrame(() => window.scrollTo(0, document.body.scrollHeight));
   }
+  async function loadPrefs() {
+    try { const d = await hub('GET', '/kv/prefs'); S.prefs = d.value || {}; } catch (e) { S.prefs = S.prefs || {}; }
+  }
   async function loadMsgs(full) {
+    if (full || !S.prefs) await loadPrefs();
     const d = await hub('GET', `/messages?thread=main${full || !S.lastMsg ? '' : `&after=${S.lastMsg}`}`);
     const list = d.messages || [];
     if (full || !S.lastMsg) S.msgs = list;
