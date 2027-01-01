@@ -25,6 +25,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS docs (id TEXT PRIMARY KEY, user TEXT NOT NULL, title TEXT, folder TEXT, mok_project INTEGER, content TEXT, text TEXT, version INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)`,
   `CREATE INDEX IF NOT EXISTS docs_user ON docs (user, deleted, updated)`,
   `CREATE TABLE IF NOT EXISTS accounts (user TEXT PRIMARY KEY, plan TEXT, trial_until INTEGER, created INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS sess (k TEXT PRIMARY KEY, user TEXT, exp INTEGER)`,
   `CREATE INDEX IF NOT EXISTS jobs_user ON jobs (user, updated)`,
   `CREATE INDEX IF NOT EXISTS req_user ON requests (user, status, created)`,
   `CREATE INDEX IF NOT EXISTS msg_user ON messages (user, thread, created)`,
@@ -53,16 +54,53 @@ async function ensureSchema(db) {
   return schemaReady;
 }
 
-// 통합 회원 시스템에 로그인 쿠키를 보여 주고 누구인지 확인
+// 로그인 확인 결과를 10분 동안 기억합니다.
+// PC 앱은 4초마다 일을 가져가므로, 그때마다 회원 서버(goodgamedu-accounts D1)에 물으면 하루 수백만 줄을 읽어
+// D1 무료 한도(하루 500만 줄)를 넘깁니다. 같은 쿠키는 이 기억(먼저 메모리, 다음 HUB 표)으로 답합니다.
+const SESS_TTL = 10 * 60 * 1000;
+const memSess = new Map();
+async function sessKey(cookie) {
+  const parts = cookie.split(';').map((x) => x.trim()).filter((x) => /session|auth|sid/i.test(x.split('=')[0]));
+  const src = (parts.length ? parts : [cookie]).sort().join(';');
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(src));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 async function whoAmI(request, env) {
   const cookie = request.headers.get('Cookie') || '';
   if (!cookie) return null;
+  const key = await sessKey(cookie); const t = now();
+  const m = memSess.get(key); if (m && m.exp > t) return m.user;
+  const db = env.HUB;
+  if (db) {
+    try {
+      await ensureSchema(db);
+      const row = await db.prepare('SELECT user, exp FROM sess WHERE k = ?').bind(key).first();
+      if (row && row.exp > t) { const u = parse(row.user, null); if (u && u.id) { memSess.set(key, { user: u, exp: row.exp }); return u; } }
+    } catch (e) { /* 기억이 없으면 회원 서버에 물음 */ }
+  }
+  const u = await askAccount(cookie, env);
+  if (u && !u.error) {
+    const exp = t + SESS_TTL;
+    if (memSess.size > 500) memSess.clear();
+    memSess.set(key, { user: u, exp });
+    if (db) {
+      try {
+        await db.prepare('INSERT OR REPLACE INTO sess (k, user, exp) VALUES (?, ?, ?)').bind(key, JSON.stringify(u), exp).run();
+        if (Math.random() < 0.02) await db.prepare('DELETE FROM sess WHERE exp < ?').bind(t).run();
+      } catch (e) { /* */ }
+    }
+  }
+  return u;
+}
+// 통합 회원 시스템에 로그인 쿠키를 보여 주고 누구인지 확인
+async function askAccount(cookie, env) {
   const base = (env.ACCOUNT_SERVICE_URL || DEFAULT_ACCOUNT).replace(/\/$/, '');
   const init = { method: 'GET', headers: { Cookie: cookie, Accept: 'application/json' } };
   let res;
   try {
     res = env.ACCOUNT ? await env.ACCOUNT.fetch(new Request(base + '/v1/me', init)) : await fetch(base + '/v1/me', init);
   } catch (e) { return { error: 'account_unreachable' }; }
+  if (res.status >= 500) return { error: 'account_unreachable' };
   if (!res.ok) return null;
   let d = null;
   try { d = await res.json(); } catch (e) { return null; }
