@@ -190,3 +190,8 @@ body.embed .wrap{height:calc(100vh - 44px)}
   .mhelp{display:none}
   .mtitle{font-size:19px}
 }
+/* 이 기기에만 저장 안내 줄 */
+.localbar{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 16px;background:#fff8e6;border-bottom:1px solid #f1e2b8;font-size:13px;color:#6b5312}
+.localbar .btn{flex:none}
+body:has(.localbar) .wrap{height:calc(100vh - 136px)}
+body.embed:has(.localbar) .wrap{height:calc(100vh - 84px)}

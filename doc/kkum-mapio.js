@@ -8,8 +8,10 @@
   const MD = root.KkumMD;
   const uid = () => 'n' + Math.random().toString(36).slice(2, 10);
   const node = (text) => ({ id: uid(), text: clean(text), children: [] });
-  function clean(s) { return String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim(); }
-  const escX = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // 제목의 줄바꿈은 살리고(씽크와이즈 여러 줄 주제), 줄마다 빈칸만 정리합니다.
+  function clean(s) { return String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/\r/g, '').split('\n').map((l) => l.replace(/[ \t]+/g, ' ').trim()).filter(Boolean).join('\n'); }
+  const escX = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+  const oneLine = (s) => String(s || '').replace(/\s*\n\s*/g, ' ');
 
   /* ---------- 글자 인코딩 (씽크와이즈 텍스트는 EUC-KR일 수 있음) ---------- */
   function decode(buf) {
@@ -115,9 +117,38 @@
   }
   function hasAncestor(el, tag) { let p = el.parentElement; while (p) { if (local(p) === tag) return true; p = p.parentElement; } return false; }
 
+  /* 씽크와이즈(영문판 이름 MindMapper) XML: <MindMapper><item><title>…</title><font/><item>…</item></item>
+     isRollUp=1 접힘, branchColor=RRGGBBAA 가지 색, posx로 중심의 왼쪽·오른쪽 */
+  function parseMindMapper(doc) {
+    const rgb = (v) => { const m = /^([0-9a-f]{6})[0-9a-f]{2}$/i.exec(v || ''); return m && m[1].toLowerCase() !== '000000' && m[1].toLowerCase() !== 'ffffff' ? '#' + m[1].toLowerCase() : null; };
+    const itemsOf = (el) => kids(el).filter((c) => local(c) === 'item');
+    const titleOf = (el) => { const t = kids(el).find((c) => local(c) === 'title'); return clean(t ? t.textContent : ''); };
+    let tops = itemsOf(doc.documentElement).filter((el) => titleOf(el) || itemsOf(el).length);   // 빈 떠 있는 주제는 버림
+    if (!tops.length) throw new Error('씽크와이즈 파일 안에 주제가 없습니다.');
+    const rootEl = tops[0];
+    const rx = parseFloat(rootEl.getAttribute('posx')) || 0;
+    const build = (el, depth, parentColor) => {
+      const n = node(titleOf(el) || '(제목 없음)');
+      if (el.getAttribute('isRollUp') === '1' && itemsOf(el).length) n.collapsed = true;
+      const col = rgb(el.getAttribute('branchColor'));
+      if (col && depth >= 1 && col !== parentColor) n.color = col;
+      if (depth === 1) { const x = parseFloat(el.getAttribute('posx')); if (!isNaN(x)) n.side = x < rx ? 'left' : 'right'; }
+      const font = kids(el).find((c) => local(c) === 'font'); if (font && font.getAttribute('bold') === '1' && depth > 0) n.bold = true;
+      const note = ownNote(el, 'item'); if (note) n.note = note;
+      const link = ownLink(el, 'item'); if (link) n.link = link;
+      n.children = itemsOf(el).map((c) => build(c, depth + 1, (depth >= 1 ? (col || parentColor) : col) || parentColor));
+      return n;
+    };
+    const root = build(rootEl, 0, null);
+    // 중심과 떨어져 떠 있는 주제는 중심 아래 가지로 붙임
+    tops.slice(1).forEach((el) => { const f = build(el, 1, null); f.text = f.text || '떠 있는 주제'; root.children.push(f); });
+    return { map: { version: 1, root }, format: '씽크와이즈 XML' };
+  }
+
   function parseGenericXML(text) {
     const doc = parseXML(text);
     const rootTag = local(doc.documentElement).toLowerCase();
+    if (rootTag === 'mindmapper' || rootTag === 'thinkwise') return parseMindMapper(doc);
     if (rootTag === 'map' && doc.getElementsByTagName('node').length) return { map: { version: 1, root: fromXMLTree(doc, 'node') }, format: 'FreeMind' };
     if (rootTag === 'opml') return parseOPMLDoc(doc);
     if (rootTag === 'xmap-content') return { map: { version: 1, root: fromXMLTree(doc, 'topic') }, format: 'XMind(옛 형식)' };
@@ -209,7 +240,7 @@
     else if (/^rtf$/i.test(ext) || t.startsWith('{\\rtf')) r = parseIndentText(rtfToText(text));
     else r = parseIndentText(text);
     if (/^rtf$/i.test(ext)) r.format = 'RTF(글만)';
-    const title = (r.map.root.text && r.map.root.text !== '가져온 마인드맵') ? r.map.root.text : name.replace(/\.[^.]+$/, '') || '가져온 마인드맵';
+    const title = (r.map.root.text && r.map.root.text !== '가져온 마인드맵') ? oneLine(r.map.root.text) : name.replace(/\.[^.]+$/, '') || '가져온 마인드맵';
     if (r.map.root.text === '가져온 마인드맵') r.map.root.text = title;
     return { ...r, title, count: count(r.map.root) };
   }
@@ -245,10 +276,10 @@
     return `<map version="1.0.1">\n${walk(map.root, 0)}</map>\n`;
   }
   function toOPML(map) {
-    const walk = (n, d) => { const pad = '  '.repeat(d + 2); const a = `text="${escX(n.text)}"${n.note ? ` _note="${escX(n.note)}"` : ''}`; const ch = (n.children || []).map((c) => walk(c, d + 1)).join(''); return ch ? `${pad}<outline ${a}>\n${ch}${pad}</outline>\n` : `${pad}<outline ${a}/>\n`; };
+    const walk = (n, d) => { const pad = '  '.repeat(d + 2); const a = `text="${escX(oneLine(n.text))}"${n.note ? ` _note="${escX(n.note)}"` : ''}`; const ch = (n.children || []).map((c) => walk(c, d + 1)).join(''); return ch ? `${pad}<outline ${a}>\n${ch}${pad}</outline>\n` : `${pad}<outline ${a}/>\n`; };
     return `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <head><title>${escX(map.root.text)}</title></head>\n  <body>\n${walk(map.root, 0)}  </body>\n</opml>\n`;
   }
-  function toTabText(map) { const out = []; const walk = (n, d) => { out.push('\t'.repeat(d) + n.text); (n.children || []).forEach((c) => walk(c, d + 1)); }; walk(map.root, 0); return out.join('\r\n'); }
+  function toTabText(map) { const out = []; const walk = (n, d) => { out.push('\t'.repeat(d) + oneLine(n.text)); (n.children || []).forEach((c) => walk(c, d + 1)); }; walk(map.root, 0); return out.join('\r\n'); }
   const toMarkdown = (map) => MD.mapToOutline(map);
 
   root.KkumMapIO = { parse, importFile, decode, toFreeMind, toOPML, toTabText, toMarkdown, count };

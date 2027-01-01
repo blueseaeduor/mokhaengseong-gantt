@@ -14,7 +14,41 @@
   const S = { view: 'all', docs: [], cur: null, ed: null, saving: false, dirty: false, q: '', timer: null };
   const isMap = (c) => !!(c && c.kind === 'mindmap');
 
+  /* 서버에 연결할 수 없거나 로그인하지 않았을 때: 이 기기(브라우저)에만 저장 */
+  const LKEY = 'kkum-local-docs-v1';
+  const lload = () => { try { return JSON.parse(localStorage.getItem(LKEY) || '[]'); } catch (e) { return []; } };
+  const lsave = (a) => { try { localStorage.setItem(LKEY, JSON.stringify(a)); } catch (e) { const err = new Error('이 기기의 저장 공간이 가득 찼습니다.'); err.status = 507; throw err; } };
+  const ltext = (c) => { try { return KkumMD.toText(c); } catch (e) { return ''; } };
+  function localApi(method, path, body) {
+    const u = new URL(path, 'http://x'); const seg = u.pathname.split('/').filter(Boolean);
+    if (seg[0] !== 'docs') { const err = new Error('이 기능은 로그인하고 서버에 연결해야 쓸 수 있습니다.'); err.status = 503; throw err; }
+    const all = lload(); const id = seg[1] && decodeURIComponent(seg[1]); const t = Date.now();
+    const row = (d) => ({ id: d.id, title: d.title, folder: d.folder || '', kind: d.kind, version: d.version, deleted: !!d.deleted, created: d.created, updated: d.updated, snippet: (d.text || '').slice(0, 160) });
+    if (!id && method === 'GET') {
+      const trash = u.searchParams.get('trash') === '1'; const kind = u.searchParams.get('kind'); const q = (u.searchParams.get('q') || '').trim();
+      let list = all.filter((d) => !!d.deleted === trash && (!kind || (kind === 'doc' ? d.kind !== 'mindmap' : d.kind === kind)));
+      if (q) list = list.filter((d) => q.split(/\s+/).every((w) => (d.title + '\n' + (d.text || '')).includes(w)));
+      list.sort((a, b) => b.updated - a.updated);
+      return { docs: list.slice(0, Number(u.searchParams.get('limit')) || 300).map(row) };
+    }
+    if (!id && method === 'POST') {
+      const d = { id: 'L' + t.toString(36) + Math.random().toString(36).slice(2, 6), title: body.title || '제목 없음', folder: body.folder || '', content: body.content, text: body.text || ltext(body.content), kind: body.content && body.content.kind === 'mindmap' ? 'mindmap' : 'doc', version: 1, deleted: false, created: t, updated: t };
+      all.push(d); lsave(all); return { id: d.id, version: 1, updated: t };
+    }
+    const d = all.find((x) => x.id === id);
+    if (!d) { const err = new Error('문서를 찾지 못했습니다.'); err.status = 404; throw err; }
+    if (method === 'GET') return { doc: Object.assign(row(d), { content: d.content, text: d.text }) };
+    if (method === 'PUT') {
+      ['title', 'folder', 'text'].forEach((k) => { if (body[k] !== undefined) d[k] = body[k]; });
+      if (body.content !== undefined) { d.content = body.content; d.kind = body.content && body.content.kind === 'mindmap' ? 'mindmap' : 'doc'; }
+      if (body.deleted !== undefined) d.deleted = !!body.deleted;
+      d.version += 1; d.updated = t; lsave(all); return { ok: true, version: d.version, updated: t };
+    }
+    if (method === 'DELETE') { lsave(all.filter((x) => x.id !== id)); return { ok: true }; }
+    return {};
+  }
   async function api(method, path, body) {
+    if (S.local) return localApi(method, path, body);
     let r;
     try {
       r = await fetch(H + path, { method, credentials: 'same-origin', headers: Object.assign({ Accept: 'application/json' }, body !== undefined ? { 'Content-Type': 'application/json' } : {}), body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -304,7 +338,7 @@
     const r = await api('POST', '/docs', { title: init.title || map.root.text || '새 마인드맵', folder: init.folder || '', content, text: KkumMD.mapToText(map) });
     if (MODE !== 'map' && S.view !== 'maps') S.view = 'all';
     markTabs(); S.q = ''; $('q').value = '';
-    await loadList(); await open(r.id, { focus: !init.map });
+    await loadList(); await open(r.id);   // 새 마인드맵은 바로 가지를 칠 수 있게 지도에 초점
   }
   function closeDoc() {
     if (S.ed) S.ed.destroy(); S.ed = null; S.cur = null;
@@ -370,21 +404,47 @@
   window.addEventListener('hashchange', () => { const id = location.hash.slice(1); if (id && (!S.cur || S.cur.id !== id)) open(id); });
 
   // 다른 앱(드림퀘스트온)에서 새 문서를 넘겨받는 길: /doc/#new?from=<sessionStorage key>
+  function goLocal(why) {
+    S.local = true;
+    const bar = document.createElement('div'); bar.className = 'localbar';
+    bar.innerHTML = `<span>${esc(why)} 지금 만드는 ${MODE === 'map' ? '마인드맵' : '문서'}은 <b>이 기기에만</b> 저장됩니다. 서버에 다시 연결되면 [서버로 옮기기]로 옮길 수 있습니다.</span><button class="btn small line" id="lRetry" type="button">다시 연결</button>`;
+    document.querySelector('.tabs').after(bar);
+    bar.querySelector('#lRetry').addEventListener('click', () => location.reload());
+  }
+  // 이 기기에만 저장해 둔 문서를 서버로 옮기기
+  async function offerUpload() {
+    const local = lload(); if (!local.length) return;
+    const bar = document.createElement('div'); bar.className = 'localbar';
+    bar.innerHTML = `<span>이 기기에만 저장된 문서 ${local.length}개가 있습니다.</span><button class="btn small" id="lUp" type="button">서버로 옮기기</button>`;
+    document.querySelector('.tabs').after(bar);
+    bar.querySelector('#lUp').addEventListener('click', async () => {
+      let n = 0; const left = [];
+      for (const d of local) {
+        try { const r = await api('POST', '/docs', { title: d.title, folder: d.folder, content: d.content, text: d.text }); if (d.deleted) await api('PUT', `/docs/${r.id}`, { deleted: true }); n += 1; } catch (e) { left.push(d); }
+      }
+      lsave(left); bar.remove(); toast(`${n}개를 서버로 옮겼습니다.${left.length ? ` ${left.length}개는 옮기지 못했습니다.` : ''}`); loadList();
+    });
+  }
   async function boot() {
     try { await loadList(); }
     catch (e) {
       if (e.status === 401) {
         $('wrap').innerHTML = `<div class="gate" style="flex:1"><h2>로그인이 필요합니다</h2><p>목행성·드림퀘스트온과 같은 계정으로 로그인합니다.</p>
-          <div class="btns"><button class="btn" id="gK" type="button">카카오로 로그인</button><button class="btn plain" id="gG" type="button">구글로 로그인</button><a class="btn line" href="/" style="text-decoration:none">목행성에서 이메일로 로그인</a></div></div>`;
+          <div class="btns"><button class="btn" id="gK" type="button">카카오로 로그인</button><button class="btn plain" id="gG" type="button">구글로 로그인</button><a class="btn line" href="/" style="text-decoration:none">목행성에서 이메일로 로그인</a><button class="btn plain" id="gL" type="button">로그인 없이 이 기기에서 쓰기</button></div></div>`;
         const go = (p) => { location.href = `/api/account/v1/auth/start/${p}?callbackURL=${encodeURIComponent(location.origin + HOME)}`; };
         $('gK').addEventListener('click', () => go('kakao')); $('gG').addEventListener('click', () => go('google'));
+        $('gL').addEventListener('click', () => { location.hash = ''; sessionStorage.setItem('kkum-local', '1'); location.reload(); });
         return;
       }
-      $('items').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return;
+      // 서버 오류(5xx)나 연결 끊김: 기다리게 하지 않고 이 기기 저장으로 바로 쓸 수 있게
+      goLocal(`서버에 연결하지 못했습니다 (${e.status || '연결 끊김'}).`);
+      await loadList().catch((er) => toast(er.message));
     }
+    if (!S.local) offerUpload();
     const id = location.hash.slice(1);
     if (id) open(id);
   }
+  if (sessionStorage.getItem('kkum-local') === '1') { goLocal('로그인하지 않았습니다.'); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   boot();
 })();

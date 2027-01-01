@@ -165,8 +165,9 @@
   function mapToOutline(map) {
     const out = [];
     const walk = (n, d) => {
-      if (d === 0) out.push(`# ${n.text || ''}`);
-      else out.push(`${'  '.repeat(d - 1)}- ${n.text || ''}${n.start ? ` (${n.start}${n.end && n.end !== n.start ? '~' + n.end : ''})` : ''}`);
+      const t = String(n.text || '').replace(/\s*\n\s*/g, ' ');
+      if (d === 0) out.push(`# ${t}`);
+      else out.push(`${'  '.repeat(d - 1)}- ${t}${n.start ? ` (${n.start}${n.end && n.end !== n.start ? '~' + n.end : ''})` : ''}`);
       if (n.note) out.push(`${'  '.repeat(Math.max(0, d))}> ${String(n.note).replace(/\n/g, ' ')}`);
       (n.children || []).forEach((c) => walk(c, d + 1));
     };

@@ -64,11 +64,12 @@
       const rootNode = st.map.root;
       // 1) 보이는 가지를 그려서 크기 재기
       const seen = new Set();
+      const have = new Map(); world.querySelectorAll('.km-node').forEach((d) => have.set(d.dataset.id, d));
       const ensure = (n, depth, color) => {
         seen.add(n.id);
-        let d = world.querySelector(`[data-id="${n.id}"]`);
-        if (!d) { d = document.createElement('div'); d.dataset.id = n.id; world.appendChild(d); }
-        d.className = `km-node d${Math.min(depth, 3)}${st.sel === n.id ? ' sel' : ''}${n.collapsed && n.children && n.children.length ? ' folded' : ''}`;
+        let d = have.get(n.id);
+        if (!d) { d = document.createElement('div'); d.dataset.id = n.id; world.appendChild(d); have.set(n.id, d); }
+        d.className = `km-node d${Math.min(depth, 3)}${st.sel === n.id ? ' sel' : ''}${n.collapsed && n.children && n.children.length ? ' folded' : ''}${n.bold ? ' bold' : ''}`;
         d.style.setProperty('--bc', color || '#1c7ed6');
         if (st.editing !== n.id) {
           const badges = [];
@@ -82,9 +83,9 @@
         if (!n.collapsed) (n.children || []).forEach((c, i) => ensure(c, depth + 1, depth === 0 ? (c.color || PALETTE[i % PALETTE.length]) : (c.color || color)));
       };
       ensure(rootNode, 0, '#186254');
-      world.querySelectorAll('.km-node').forEach((d) => { if (!seen.has(d.dataset.id)) d.remove(); });
+      have.forEach((d, id) => { if (!seen.has(id)) { d.remove(); have.delete(id); } });
       const size = new Map();
-      world.querySelectorAll('.km-node').forEach((d) => size.set(d.dataset.id, { w: d.offsetWidth, h: d.offsetHeight }));
+      have.forEach((d, id) => size.set(id, { w: d.offsetWidth, h: d.offsetHeight }));
       // 2) 좌우로 나누고 자리 계산
       st.pos.clear();
       const sz = (n) => size.get(n.id) || { w: 80, h: 30 };
@@ -121,7 +122,7 @@
       // 3) 자리 놓기 + 선 그리기
       let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
       st.pos.forEach((p, id) => {
-        const d = world.querySelector(`[data-id="${id}"]`); if (!d) return;
+        const d = have.get(id); if (!d) return;
         d.style.left = `${p.cx - p.w / 2}px`; d.style.top = `${p.cy - p.h / 2}px`;
         minX = Math.min(minX, p.cx - p.w / 2); maxX = Math.max(maxX, p.cx + p.w / 2); minY = Math.min(minY, p.cy - p.h / 2); maxY = Math.max(maxY, p.cy + p.h / 2);
       });
@@ -149,14 +150,16 @@
       const t = `translate(${st.view.x}px,${st.view.y}px) scale(${st.view.z})`;
       world.style.transform = t; svg.style.transform = t;
     }
-    function fit() {
+    // whole=true([맞춤] 단추): 아무리 커도 전체를 한 화면에. 처음 열 때는 글씨가 읽히는 크기 아래로 줄이지 않고 중심 주제를 가운데에.
+    function fit(whole) {
       const b = st.bounds; if (!b) return;
       const r = stage.getBoundingClientRect(); const pad = 40;
-      const narrow = r.width < 640;   // 휴대폰에서는 글씨가 읽히는 크기 아래로 줄이지 않고 중심 주제를 가운데에
+      const narrow = r.width < 640;
       const want = Math.min((r.width - pad * 2) / Math.max(1, b.maxX - b.minX), (r.height - pad * 2) / Math.max(1, b.maxY - b.minY));
-      const z = Math.min(1.2, Math.max(narrow ? 0.62 : 0.3, want));
+      const floor = whole === true ? 0.12 : narrow ? 0.62 : 0.6;
+      const z = Math.min(1.2, Math.max(floor, want));
       st.view.z = z;
-      if (narrow && want < 0.62) { st.view.x = r.width / 2; st.view.y = r.height / 2; }
+      if (want < floor) { const rp = st.pos.get(st.map.root.id) || { cx: 0, cy: 0 }; st.view.x = r.width / 2 - rp.cx * z; st.view.y = r.height / 2 - rp.cy * z; }
       else { st.view.x = r.width / 2 - ((b.minX + b.maxX) / 2) * z; st.view.y = r.height / 2 - ((b.minY + b.maxY) / 2) * z; }
       applyView();
     }
@@ -186,7 +189,8 @@
       const done = (save) => {
         if (st.editing !== id) return;
         st.editing = null;
-        const v = t.textContent.replace(/\s+/g, ' ').trim();
+        // Shift+Enter로 넣은 줄바꿈은 살립니다.
+        const v = (t.innerText || t.textContent).replace(/\u00a0/g, ' ').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
         if (save && v !== f.node.text) { f.node.text = v || '새 가지'; changed(); }
         render(); el.focus({ preventScroll: true });
       };
@@ -365,7 +369,7 @@
       if (a === 'child') addChild(); else if (a === 'sibling') addSibling(); else if (a === 'edit') { if (st.sel) startEdit(st.sel, false); }
       else if (a === 'del') removeSel(); else if (a === 'fold') toggleFold(); else if (a === 'note') { if (!st.sel) select(st.map.root.id); openPanel(); }
       else if (a === 'undo') doUndo(); else if (a === 'redo') doRedo();
-      else if (a === 'fit') fit();
+      else if (a === 'fit') fit(true);
       else if (a === 'zin' || a === 'zout') { const r = stage.getBoundingClientRect(); const cx = r.width / 2; const cy = r.height / 2; const z0 = st.view.z; const z = Math.min(2.5, Math.max(0.25, z0 * (a === 'zin' ? 1.2 : 0.83))); st.view.x = cx - (cx - st.view.x) * (z / z0); st.view.y = cy - (cy - st.view.y) * (z / z0); st.view.z = z; applyView(); }
     });
 
@@ -377,9 +381,11 @@
       world.querySelectorAll('.km-node').forEach((d) => {
         const p = st.pos.get(d.dataset.id); if (!p) return; const f = find(d.dataset.id); const cs = getComputedStyle(d);
         const x = p.cx - p.w / 2; const y = p.cy - p.h / 2;
+        const fs = parseFloat(cs.fontSize); const lh = fs * 1.35; const lines = String(f.node.text || '').split('\n');
         const bg = cs.backgroundColor; const bc = cs.borderTopColor; const bw = parseFloat(cs.borderTopWidth) || 0;
         if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') out += `<rect x="${x}" y="${y}" width="${p.w}" height="${p.h}" rx="${parseFloat(cs.borderTopLeftRadius) || 0}" fill="${bg}" ${bw ? `stroke="${bc}" stroke-width="${bw}"` : ''}/>`;
-        out += `<text x="${p.cx}" y="${p.cy + parseFloat(cs.fontSize) * 0.35 - (d.classList.contains('d2') || d.classList.contains('d3') ? 2 : 0)}" text-anchor="middle" font-size="${cs.fontSize}" font-weight="${cs.fontWeight}" fill="${cs.color}">${esc(f.node.text)}</text>`;
+        const y0 = p.cy - ((lines.length - 1) * lh) / 2 + fs * 0.35 - (d.classList.contains('d2') || d.classList.contains('d3') ? 2 : 0);
+        out += `<text x="${p.cx}" y="${y0}" text-anchor="middle" font-size="${cs.fontSize}" font-weight="${cs.fontWeight}" fill="${cs.color}">${lines.map((l, i) => `<tspan x="${p.cx}" dy="${i ? lh : 0}">${esc(l)}</tspan>`).join('')}</text>`;
       });
       return out + '</g></svg>';
     }
