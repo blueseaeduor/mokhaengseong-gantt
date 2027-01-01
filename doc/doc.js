@@ -225,7 +225,8 @@
     sheet('마인드맵 가져오기', `<div class="sh-drop" id="drop"><b>파일을 여기에 끌어 놓거나 눌러서 고르세요</b>
         <span>씽크와이즈: [파일] → [다른 이름으로 저장] → <b>XML (*.xml)</b>이 가장 정확합니다. 텍스트(*.txt)도 됩니다.</span>
         <span>그 밖에 FreeMind·Freeplane(.mm), XMind(.xmind), OPML, 마크다운(.md), 들여쓴 글(.txt)을 읽습니다.</span>
-        <input type="file" id="pick" accept=".xml,.txt,.mm,.xmind,.opml,.md,.markdown,.rtf" multiple hidden></div>
+        <span>백업 압축 파일 안의 <b>전체원본.json</b>을 넣으면 백업을 통째로 되살립니다.</span>
+        <input type="file" id="pick" accept=".xml,.txt,.mm,.xmind,.opml,.md,.markdown,.rtf,.json" multiple hidden></div>
       <div class="sh-or">또는 개요 글을 붙여 넣기</div>
       <textarea id="paste" rows="6" placeholder="중심 주제&#10;&#9;큰 가지&#10;&#9;&#9;작은 가지&#10;(탭·공백 들여쓰기, - 목록, # 제목 모두 됩니다)"></textarea>
       <div class="sh-act"><button class="btn" id="pasteGo" type="button">붙여 넣은 글로 만들기</button></div>`, (b, close) => {
@@ -244,6 +245,16 @@
   async function importFiles(files) {
     let last = null; let n = 0;
     for (const f of Array.from(files || [])) {
+      if (/\.json$/i.test(f.name)) {   // 백업의 전체원본.json 되살리기
+        try {
+          const list = KkumBackup.parseBackup(JSON.parse(await f.text()));
+          if (!list || !list.length) throw new Error('꿈맵·꿈문서 백업 파일(전체원본.json)이 아닙니다.');
+          if (!confirm(`백업에 들어 있는 ${list.length}개를 되살릴까요? (지금 있는 문서는 그대로 두고 새로 만듭니다)`)) continue;
+          for (const d of list) { const r = await api('POST', '/docs', { title: d.title, folder: d.folder, content: d.content, text: KkumMD.toText(d.content) }); last = r.id; n += 1; }
+          toast(`백업에서 ${list.length}개를 되살렸습니다.`, 4000);
+        } catch (e) { toast(`${f.name}: ${e.message}`, 6000); }
+        continue;
+      }
       try {
         const r = await KkumMapIO.importFile(f);
         const res = await api('POST', '/docs', { title: r.title, folder: '가져온 마인드맵', content: { version: 1, kind: 'mindmap', map: r.map }, text: KkumMD.mapToText(r.map) });
@@ -331,6 +342,95 @@
       });
     });
   }
+  /* ---------- 백업: 전체 내려받기 · 구글 드라이브 · 원드라이브 ---------- */
+  async function allDocs() {
+    if (S.local) return lload().filter((d) => !d.deleted);
+    return (await api('GET', '/docs/export')).docs || [];
+  }
+  async function makeZip() {
+    if (S.dirty) await save();
+    const docs = await allDocs();
+    const b = KkumBackup.buildFiles(docs);
+    return { blob: new Blob([KkumBackup.zip(b.files)], { type: 'application/zip' }), name: b.name, maps: b.maps, texts: b.texts };
+  }
+  async function downloadAll() {
+    try { toast('백업 파일을 만드는 중입니다…'); const z = await makeZip(); download(z.name, z.blob); toast(`마인드맵 ${z.maps}개·문서 ${z.texts}개를 압축 파일로 내려받았습니다.`, 4000); }
+    catch (e) { toast(e.message, 5000); }
+  }
+  const GCLIENT_ID = '330010658417-2bfm6ogv9s3n9mgtgac1libsqu6p26pp.apps.googleusercontent.com';   // 목행성 간트와 같은 구글 앱
+  const GDRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';   // 이 앱이 만든 파일만 다룹니다
+  const MSCLIENT_ID = '';   // 마이크로소프트 앱 등록 후 넣으면 원드라이브가 켜집니다
+  const DRIVE_NAME = '꿈맵·꿈문서 백업.zip';
+  const BK = { on: '', last: 0, tok: null, exp: 0, busy: false, timer: null, note: '' };
+  try { BK.on = localStorage.getItem('kkum.drive') || ''; BK.last = Number(localStorage.getItem('kkum.drivelast')) || 0; } catch (e) { /* */ }
+  function gsi() {
+    return new Promise((res, rej) => {
+      if (window.google && google.accounts && google.accounts.oauth2) return res();
+      const el = document.createElement('script'); el.src = 'https://accounts.google.com/gsi/client'; el.async = true;
+      el.onload = () => res(); el.onerror = () => rej(new Error('구글 연결 도구를 불러오지 못했습니다.')); document.head.append(el);
+    });
+  }
+  async function gToken(interactive) {
+    if (BK.tok && Date.now() < BK.exp - 60000) return BK.tok;
+    await gsi();
+    return new Promise((resolve, reject) => {
+      const tc = google.accounts.oauth2.initTokenClient({
+        client_id: GCLIENT_ID, scope: GDRIVE_SCOPE,
+        callback: (r) => { if (r.error) return reject(new Error('구글 드라이브 연결을 허락받지 못했습니다.')); BK.tok = r.access_token; BK.exp = Date.now() + (Number(r.expires_in) || 3600) * 1000; resolve(BK.tok); },
+        error_callback: () => reject(new Error('연결 창이 닫혔거나 막혔습니다. 팝업을 허용하고 다시 눌러 주세요.')),
+      });
+      tc.requestAccessToken({ prompt: interactive ? '' : 'none' });
+    });
+  }
+  async function gUpload(tok, blob) {
+    const H = { Authorization: 'Bearer ' + tok };
+    const q = encodeURIComponent(`name='${DRIVE_NAME}' and trashed=false`);
+    const f = await fetch('https://www.googleapis.com/drive/v3/files?q=' + q + '&fields=files(id)&spaces=drive', { headers: H });
+    if (!f.ok) throw new Error(`구글 드라이브에 올리지 못했습니다 (${f.status}).`);
+    const id = ((await f.json()).files || [])[0];
+    let r;
+    if (id) r = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${id.id}?uploadType=media`, { method: 'PATCH', headers: Object.assign({ 'Content-Type': 'application/zip' }, H), body: blob });
+    else {
+      const bd = 'kkumbk' + Date.now();
+      const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DRIVE_NAME, mimeType: 'application/zip' })}\r\n--${bd}\r\nContent-Type: application/zip\r\n\r\n`, blob, `\r\n--${bd}--`]);
+      r = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', headers: Object.assign({ 'Content-Type': 'multipart/related; boundary=' + bd }, H), body });
+    }
+    if (!r.ok) throw new Error(`구글 드라이브에 올리지 못했습니다 (${r.status}).`);
+  }
+  async function driveRun(interactive) {
+    if (BK.on !== 'g' || BK.busy) return;
+    BK.busy = true; clearTimeout(BK.timer);
+    try {
+      const tok = await gToken(interactive);
+      const z = await makeZip();
+      await gUpload(tok, z.blob);
+      BK.last = Date.now(); BK.note = ''; try { localStorage.setItem('kkum.drivelast', String(BK.last)); } catch (e) { /* */ }
+      if (interactive) toast(`구글 드라이브에 “${DRIVE_NAME}”으로 보관했습니다.`, 4000);
+    } catch (e) { BK.note = e.message; if (interactive) toast(e.message, 5000); }
+    BK.busy = false; driveLabel();
+  }
+  // 고칠 때마다 바로 올리지 않고, 마지막으로 고친 뒤 5분이 지나면 한 번 올립니다.
+  function driveSoon() { if (BK.on !== 'g') return; clearTimeout(BK.timer); BK.timer = setTimeout(() => driveRun(false), 5 * 60000); }
+  function driveLabel() {
+    const b = $('mDrive'); if (!b) return;
+    if (BK.on !== 'g') { b.textContent = '구글 드라이브 자동 보관 켜기'; return; }
+    b.textContent = `구글 드라이브 자동 보관: 켜짐${BK.last ? ` · ${ago(BK.last)} 보관` : ''}${BK.note ? ' · 다시 연결 필요' : ''} (누르면 지금 보관)`;
+  }
+  function driveSheet() {
+    sheet('자동 보관', `<p class="sh-p">마인드맵과 꿈문서 전체를 압축 파일 하나(<b>${DRIVE_NAME}</b>)로 드라이브에 보관합니다. 고친 뒤 5분이 지나면 자동으로 새로 덮어씁니다. 드라이브가 예전 판을 30일 동안 보관합니다.</p>
+      <div class="sh-list">
+        <button type="button" data-d="g"><b>구글 드라이브 ${BK.on === 'g' ? '(켜짐) — 지금 보관하기' : '켜기'}</b><span>이 앱이 만든 파일만 다루는 권한만 요청합니다.${BK.last ? ` 마지막 보관: ${ago(BK.last)}` : ''}${BK.note ? ` · ${esc(BK.note)}` : ''}</span></button>
+        <button type="button" data-d="m" ${MSCLIENT_ID ? '' : 'disabled'}><b>원드라이브 ${MSCLIENT_ID ? '켜기' : '(준비 중)'}</b><span>${MSCLIENT_ID ? '' : '마이크로소프트 앱 등록을 마치면 켤 수 있습니다. 목행성 간트의 원드라이브 백업과 함께 열립니다.'}</span></button>
+        ${BK.on ? '<button type="button" data-d="off"><b>자동 보관 끄기</b><span>드라이브에 있는 파일은 지우지 않습니다.</span></button>' : ''}
+      </div>`, (b, close) => {
+      b.addEventListener('click', async (e) => {
+        const x = e.target.closest('[data-d]'); if (!x || x.disabled) return;
+        if (x.dataset.d === 'off') { BK.on = ''; try { localStorage.removeItem('kkum.drive'); } catch (er) { /* */ } close(); driveLabel(); toast('자동 보관을 껐습니다.'); return; }
+        if (x.dataset.d === 'g') { BK.on = 'g'; try { localStorage.setItem('kkum.drive', 'g'); } catch (er) { /* */ } close(); await driveRun(true); }
+      });
+    });
+  }
+
   async function createMap(init = {}) {
     if (S.dirty) await save();
     const map = init.map || KkumMap.newMap(init.title || '중심 주제');
@@ -360,7 +460,7 @@
       S.cur.version = r.version; S.cur.updated = r.updated; S.cur.title = title; S.cur.folder = folder;
       const li = S.docs.find((x) => x.id === S.cur.id); if (li) { li.title = title; li.folder = folder; li.updated = r.updated; }
       setSave('저장됨');
-      drawList();
+      drawList(); driveSoon();
     } catch (e) {
       if (e.code === 'conflict') {
         setSave('다른 곳에서 고침', true);
@@ -388,12 +488,15 @@
   const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', () => { $('menu').hidden = true; fn(); }); };
   on('mNewMap', () => createMap().catch((e) => toast(e.message)));
   on('mImport', importSheet);
+  on('mZip', downloadAll);
+  on('mDrive', driveSheet);
+  driveLabel();
   on('imp', importSheet);
   // 파일을 창에 끌어 놓으면 마인드맵으로 가져오기
   document.addEventListener('dragover', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files') && !e.target.closest('.kk')) e.preventDefault(); });
   document.addEventListener('drop', (e) => {
     if (!e.dataTransfer || !e.dataTransfer.files.length || e.target.closest('.kk') || e.target.closest('.sheet')) return;
-    const ok = [...e.dataTransfer.files].filter((f) => /\.(xml|txt|mm|xmind|opml|md|markdown|rtf)$/i.test(f.name));
+    const ok = [...e.dataTransfer.files].filter((f) => /\.(xml|txt|mm|xmind|opml|md|markdown|rtf|json)$/i.test(f.name));
     if (!ok.length) return; e.preventDefault(); importFiles(ok);
   });
   let qt = null;
@@ -441,6 +544,7 @@
       await loadList().catch((er) => toast(er.message));
     }
     if (!S.local) offerUpload();
+    if (BK.on === 'g' && Date.now() - BK.last > 6 * 3600000) setTimeout(() => driveRun(false), 8000);
     const id = location.hash.slice(1);
     if (id) open(id);
   }

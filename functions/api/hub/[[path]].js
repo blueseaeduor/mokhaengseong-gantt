@@ -259,6 +259,11 @@ export async function onRequest({ request, env }) {
 
     // ---------- 꿈문서 ----------
     if (a === 'docs') {
+      // 백업용: 휴지통에 없는 문서 전부(내용 포함)
+      if (b === 'export' && method === 'GET') {
+        const { results } = await db.prepare('SELECT id, title, folder, kind, content, updated FROM docs WHERE user = ? AND deleted = 0 ORDER BY updated DESC').bind(U).all();
+        return json(200, { exportedAt: now(), docs: results.map((r) => ({ id: r.id, title: r.title, folder: r.folder || '', kind: r.kind || 'doc', content: parse(r.content, null), updated: r.updated })) });
+      }
       if (!b && method === 'GET') {
         const q = str(url.searchParams.get('q') || '', 100).trim();
         const folder = url.searchParams.get('folder');
