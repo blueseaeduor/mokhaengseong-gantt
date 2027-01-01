@@ -49,6 +49,7 @@
   }
 
   function toMarkdown(doc) {
+    if (isMapDoc(doc)) return mapToOutline(doc.map);
     const blocks = (doc && doc.blocks) || [];
     const out = []; let olN = 0;
     for (const b of blocks) {
@@ -66,6 +67,7 @@
         case 'divider': out.push('---'); break;
         case 'image': out.push(`![${b.caption || '그림'}](${String(b.src || '').startsWith('data:') ? '(문서 안 그림)' : b.src || ''})`); break;
         case 'canvas': { const ct = canvasText(b.canvas); out.push(`[캔버스${ct ? ': ' + ct.replace(/\n/g, ' / ') : ''}]`); break; }
+        case 'mindmap': out.push(b.map ? `[마인드맵]\n${mapToOutline(b.map).replace(/^# /, '- ').replace(/\n/g, '\n  ')}` : '[마인드맵]'); break;
         default: out.push(t);
       }
     }
@@ -119,10 +121,71 @@
     return { version: 1, blocks };
   }
 
+  /* ---------- 마인드맵 (꿈맵) ----------
+     map = { version: 1, root: node, view?: {x,y,z} }
+     node = { id, text, children: [], collapsed?, color?, note?, link?, start?, end?, dreamId? } */
+  const mapNode = (text) => ({ id: 'n' + Math.random().toString(36).slice(2, 10), text: String(text || '').trim(), children: [] });
+  // 개요(마크다운 제목·목록·들여쓴 글) → 마인드맵
+  function mapFromOutline(md, title) {
+    const lines = String(md || '').replace(/\r/g, '').split('\n');
+    const items = [];   // { level, text, note }
+    let headBase = null;
+    for (const raw of lines) {
+      if (!raw.trim()) continue;
+      let m;
+      if ((m = raw.match(/^(#{1,6})\s+(.*)/))) { const lv = m[1].length; if (headBase === null) headBase = lv; items.push({ level: (lv - headBase) * 1, text: m[2], head: true }); continue; }
+      const ind = raw.match(/^[\t ]*/)[0].replace(/\t/g, '    ').length;
+      const body = raw.trim().replace(/^([-*+•]|\d+[.)])\s+/, '').replace(/^\[[ xX]\]\s+/, '');
+      const isList = /^([-*+•]|\d+[.)])\s+/.test(raw.trim());
+      if (/^>/.test(raw.trim())) { const last = items[items.length - 1]; if (last) last.note = ((last.note || '') + '\n' + raw.trim().replace(/^>\s?/, '')).trim(); continue; }
+      items.push({ indent: ind, text: body, list: isList });
+    }
+    // 목록 들여쓰기 → 수준 (제목 아래 목록은 그 제목 + 1부터)
+    let lastHead = -1; const stack = [];
+    for (const it of items) {
+      if (it.head) { lastHead = it.level; stack.length = 0; continue; }
+      while (stack.length && stack[stack.length - 1] >= it.indent) stack.pop();
+      stack.push(it.indent);
+      it.level = lastHead + stack.length;
+    }
+    let root;
+    const first = items[0];
+    if (title) root = mapNode(title);
+    if (!root && first && first.level === 0 && items.filter((x) => x.level === 0).length === 1) { root = mapNode(first.text); if (first.note) root.note = first.note; items.shift(); items.forEach((x) => { x.level -= 1; }); }
+    if (!root) root = mapNode('중심 주제');
+    const path = [root];
+    for (const it of items) {
+      const lv = Math.max(0, it.level);
+      const n = mapNode(it.text.replace(/\*\*/g, '')); if (it.note) n.note = it.note;
+      const parent = path[Math.min(lv, path.length - 1)];
+      parent.children.push(n); path.length = Math.min(lv, path.length - 1) + 1; path.push(n);
+    }
+    return { version: 1, root };
+  }
+  function mapToOutline(map) {
+    const out = [];
+    const walk = (n, d) => {
+      if (d === 0) out.push(`# ${n.text || ''}`);
+      else out.push(`${'  '.repeat(d - 1)}- ${n.text || ''}${n.start ? ` (${n.start}${n.end && n.end !== n.start ? '~' + n.end : ''})` : ''}`);
+      if (n.note) out.push(`${'  '.repeat(Math.max(0, d))}> ${String(n.note).replace(/\n/g, ' ')}`);
+      (n.children || []).forEach((c) => walk(c, d + 1));
+    };
+    if (map && map.root) walk(map.root, 0);
+    return out.join('\n');
+  }
+  function mapToText(map) {
+    const out = [];
+    const walk = (n) => { if (n.text) out.push(n.text); if (n.note) out.push(n.note); (n.children || []).forEach(walk); };
+    if (map && map.root) walk(map.root);
+    return out.join('\n');
+  }
+  const isMapDoc = (doc) => !!(doc && doc.kind === 'mindmap' && doc.map);
+
   function toText(doc) {
+    if (isMapDoc(doc)) return mapToText(doc.map);
     const blocks = (doc && doc.blocks) || [];
-    return blocks.map((b) => (b.type === 'canvas' ? canvasText(b.canvas) : b.type === 'image' ? (b.caption || '') : htmlToText(b.html))).filter(Boolean).join('\n');
+    return blocks.map((b) => (b.type === 'canvas' ? canvasText(b.canvas) : b.type === 'mindmap' ? mapToText(b.map) : b.type === 'image' ? (b.caption || '') : htmlToText(b.html))).filter(Boolean).join('\n');
   }
 
-  return { toMarkdown, fromMarkdown, toText, cleanHtml, htmlToText, mdInline, uid };
+  return { toMarkdown, fromMarkdown, toText, cleanHtml, htmlToText, mdInline, uid, mapFromOutline, mapToOutline, mapToText, mapNode };
 }));

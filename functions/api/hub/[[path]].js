@@ -10,7 +10,7 @@ const MAX_TEXT = 20000;
 const MAX_DOC_BYTES = 950 * 1024;   // 꿈문서 한 개 최대 크기(그림 포함)
 const REQUEST_KINDS = ['job.create', 'job.action', 'chat', 'template.list'];
 const docRow = (r, full) => {
-  const o = { id: r.id, title: r.title, folder: r.folder || '', mokProject: r.mok_project, version: r.version, deleted: !!r.deleted, created: r.created, updated: r.updated };
+  const o = { id: r.id, title: r.title, folder: r.folder || '', mokProject: r.mok_project, kind: r.kind || 'doc', version: r.version, deleted: !!r.deleted, created: r.created, updated: r.updated };
   if (full) { o.content = parse(r.content, null); o.text = r.text || ''; } else o.snippet = String(r.snippet || '').slice(0, 160);
   return o;
 };
@@ -40,11 +40,15 @@ const fail = (status, error, message) => json(status, { error, message });
 const now = () => Date.now();
 const uid = () => crypto.randomUUID();
 const str = (v, n = 200) => String(v == null ? '' : v).slice(0, n);
+const docKind = (c) => (c && c.kind === 'mindmap' ? 'mindmap' : 'doc');
 const parse = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch (e) { return d; } };
 
 async function ensureSchema(db) {
   if (!schemaReady) {
-    schemaReady = db.batch(SCHEMA.map((q) => db.prepare(q))).catch((e) => { schemaReady = null; throw e; });
+    schemaReady = db.batch(SCHEMA.map((q) => db.prepare(q)))
+      // 마인드맵 등 문서 종류 칸 (예전 표에는 없으므로 한 번 덧붙임. 이미 있으면 오류가 나도 괜찮음)
+      .then(() => db.prepare('ALTER TABLE docs ADD COLUMN kind TEXT').run().catch(() => null))
+      .catch((e) => { schemaReady = null; throw e; });
   }
   return schemaReady;
 }
@@ -214,13 +218,13 @@ export async function onRequest({ request, env }) {
       if (!q) return json(200, { results: [] });
       const like = `%${q}%`;
       const [docs, msgs, jobs] = await Promise.all([
-        db.prepare("SELECT id, title, folder, updated, instr(text, ?) AS pos, text FROM docs WHERE user = ? AND deleted = 0 AND (title LIKE ? OR text LIKE ?) ORDER BY updated DESC LIMIT 30").bind(q, U, like, like).all(),
+        db.prepare("SELECT id, title, folder, kind, updated, instr(text, ?) AS pos, text FROM docs WHERE user = ? AND deleted = 0 AND (title LIKE ? OR text LIKE ?) ORDER BY updated DESC LIMIT 30").bind(q, U, like, like).all(),
         db.prepare("SELECT id, role, text, created FROM messages WHERE user = ? AND text LIKE ? ORDER BY created DESC LIMIT 20").bind(U, like).all(),
         db.prepare("SELECT id, title, status, summary, updated FROM jobs WHERE user = ? AND (title LIKE ? OR summary LIKE ?) ORDER BY updated DESC LIMIT 20").bind(U, like, like).all(),
       ]);
       const around = (t, i) => { t = String(t || ''); if (i <= 0) return t.slice(0, 140); return (i > 50 ? '…' : '') + t.slice(Math.max(0, i - 50), i + 100); };
       const results = [
-        ...docs.results.map((r) => ({ type: 'doc', id: r.id, title: r.title, sub: r.folder || '', snippet: around(r.text, (r.pos || 0) - 1), time: r.updated })),
+        ...docs.results.map((r) => ({ type: 'doc', kind: r.kind || 'doc', id: r.id, title: r.title, sub: (r.kind === 'mindmap' ? '마인드맵' : '') + (r.kind === 'mindmap' && r.folder ? ' · ' : '') + (r.folder || ''), snippet: around(r.text, (r.pos || 0) - 1), time: r.updated })),
         ...jobs.results.map((r) => ({ type: 'job', id: r.id, title: r.title, sub: r.status, snippet: '', time: r.updated })),
         ...msgs.results.map((r) => ({ type: 'message', id: r.id, title: r.role === 'user' ? '내가 한 말' : '반장의 답', sub: '', snippet: around(r.text, String(r.text).indexOf(q)), time: r.created })),
       ];
@@ -260,8 +264,11 @@ export async function onRequest({ request, env }) {
         const folder = url.searchParams.get('folder');
         const trash = url.searchParams.get('trash') === '1' ? 1 : 0;
         const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || 200));
-        let sql = 'SELECT id, title, folder, mok_project, version, deleted, created, updated, substr(text, 1, 200) AS snippet FROM docs WHERE user = ? AND deleted = ?';
+        let sql = 'SELECT id, title, folder, mok_project, kind, version, deleted, created, updated, substr(text, 1, 200) AS snippet FROM docs WHERE user = ? AND deleted = ?';
         const args = [U, trash];
+        const kind = url.searchParams.get('kind');
+        if (kind === 'doc') sql += " AND (kind IS NULL OR kind = '' OR kind = 'doc')";
+        else if (kind) { sql += ' AND kind = ?'; args.push(str(kind, 20)); }
         if (folder != null) { sql += ' AND folder = ?'; args.push(str(folder, 80)); }
         if (q) {
           const words = q.split(/\s+/).filter(Boolean).slice(0, 5);
@@ -284,8 +291,9 @@ export async function onRequest({ request, env }) {
         const content = JSON.stringify(p.content || { version: 1, blocks: [] });
         if (content.length > MAX_DOC_BYTES) return fail(413, 'too_large', '문서가 너무 큽니다. 그림을 줄여 주세요.');
         const id = uid(); const t = now();
-        await db.prepare('INSERT INTO docs (id, user, title, folder, mok_project, content, text, version, deleted, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)')
-          .bind(id, U, str(p.title || '제목 없음', 200), str(p.folder, 80), p.mokProject ? Number(p.mokProject) : null, content, str(p.text, 200000), t, t).run();
+        const kind = docKind(p.content);
+        await db.prepare('INSERT INTO docs (id, user, title, folder, mok_project, content, text, version, deleted, created, updated, kind) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?)')
+          .bind(id, U, str(p.title || '제목 없음', 200), str(p.folder, 80), p.mokProject ? Number(p.mokProject) : null, content, str(p.text, 200000), t, t, kind).run();
         return json(201, { id, version: 1, updated: t });
       }
       if (b && method === 'GET') {
@@ -295,7 +303,7 @@ export async function onRequest({ request, env }) {
       }
       if (b && method === 'PUT') {
         const p = await body(request);
-        const cur = await db.prepare('SELECT version, title, folder, mok_project, content, text, deleted FROM docs WHERE id = ? AND user = ?').bind(b, U).first();
+        const cur = await db.prepare('SELECT version, title, folder, mok_project, content, text, deleted, kind FROM docs WHERE id = ? AND user = ?').bind(b, U).first();
         if (!cur) return fail(404, 'not_found', '문서를 찾지 못했습니다.');
         if (p.baseVersion && Number(p.baseVersion) !== cur.version) {
           return json(409, { error: 'conflict', message: '다른 곳에서 먼저 고쳤습니다.', version: cur.version });
@@ -303,9 +311,10 @@ export async function onRequest({ request, env }) {
         const content = p.content !== undefined ? JSON.stringify(p.content) : cur.content;
         if (content.length > MAX_DOC_BYTES) return fail(413, 'too_large', '문서가 너무 큽니다. 그림을 줄여 주세요.');
         const t = now(); const v = cur.version + 1;
-        await db.prepare('UPDATE docs SET title = ?, folder = ?, mok_project = ?, content = ?, text = ?, deleted = ?, version = ?, updated = ? WHERE id = ? AND user = ?')
+        await db.prepare('UPDATE docs SET title = ?, folder = ?, mok_project = ?, content = ?, text = ?, deleted = ?, version = ?, updated = ?, kind = ? WHERE id = ? AND user = ?')
           .bind(str(p.title ?? cur.title, 200), str(p.folder ?? cur.folder, 80), p.mokProject !== undefined ? (p.mokProject ? Number(p.mokProject) : null) : cur.mok_project,
-            content, p.text !== undefined ? str(p.text, 200000) : cur.text, p.deleted !== undefined ? (p.deleted ? 1 : 0) : cur.deleted, v, t, b, U).run();
+            content, p.text !== undefined ? str(p.text, 200000) : cur.text, p.deleted !== undefined ? (p.deleted ? 1 : 0) : cur.deleted, v, t,
+            p.content !== undefined ? docKind(p.content) : (cur.kind || 'doc'), b, U).run();
         return json(200, { ok: true, version: v, updated: t });
       }
       if (b && method === 'DELETE') {   // 휴지통에 있는 문서만 완전히 지움

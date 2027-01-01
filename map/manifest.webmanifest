@@ -1,0 +1,17 @@
+{
+  "id": "/map/",
+  "name": "꿈맵",
+  "short_name": "꿈맵",
+  "description": "가지를 뻗어 생각을 정리하는 마인드맵 — 씽크와이즈 XML·텍스트 가져오기, 목행성 일정 연결",
+  "start_url": "/map/?source=pwa",
+  "scope": "/map/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#186254",
+  "lang": "ko",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -22,6 +22,7 @@
     { type: 'divider', label: '구분선', hint: '---', key: 'divider line gubun' },
     { type: 'image', label: '그림', hint: '사진 넣기', key: 'image picture geurim sajin' },
     { type: 'canvas', label: '자유 캔버스', hint: '글·메모·도형·펜을 자유롭게', key: 'canvas board kaenbeoseu pen' },
+    { type: 'mindmap', label: '마인드맵', hint: '가지를 뻗어 생각 정리', key: 'mindmap mind map maindeumaep map gaji' },
   ];
   const COLORS = ['#1f2a37', '#d64545', '#e8912d', '#2f9e44', '#1c7ed6', '#7048e8'];
   const NOTE_COLORS = ['#fff3bf', '#ffe3e3', '#d3f9d8', '#d0ebff', '#e5dbff', '#f1f3f5'];
@@ -82,6 +83,38 @@
     tail.setEnd(el, el.childNodes.length);
     const frag = tail.extractContents(); const box = document.createElement('div'); box.appendChild(frag);
     return box.innerHTML;
+  }
+
+  /* ================= 마인드맵 블록 ================= */
+  function MindBlock(block, ctx) {
+    const el = document.createElement('div'); el.className = 'kc kmb'; el.contentEditable = 'false';
+    if (!block.map) block.map = root.KkumMap ? root.KkumMap.newMap('중심 주제') : { version: 1, root: { id: uid(), text: '중심 주제', children: [] } };
+    if (!block.h) block.h = 440;
+    el.innerHTML = '<div class="kmb-box"></div><div class="kc-grip" title="높이 조절"></div>';
+    const box = el.querySelector('.kmb-box'); box.style.height = block.h + 'px';
+    if (!root.KkumMap) { box.textContent = '마인드맵 부품을 불러오지 못했습니다.'; return el; }
+    let mm = null;
+    const start = () => {
+      if (mm) return;
+      mm = root.KkumMap.mount(box, {
+        map: block.map, readOnly: ctx.readOnly, toast: ctx.toast,
+        extraButtons: [{ id: 'md', label: '개요로 넣기', title: '이 마인드맵을 아래에 목록 글로 넣기' }],
+        onAction: (id) => { if (id === 'md' && ctx.insertMarkdown) ctx.insertMarkdown(block.id, MD.mapToOutline(mm.getMap()).replace(/^# .*\n?/, '')); },
+        onChange: (m) => { delete m.view; block.map = m; ctx.changed(); },
+      });
+    };
+    // 화면에 붙은 뒤에 크기를 잴 수 있으므로 다음 차례에 띄웁니다.
+    requestAnimationFrame(() => requestAnimationFrame(start));
+    el.addEventListener('keydown', (e) => e.stopPropagation());
+    el.addEventListener('paste', (e) => e.stopPropagation());
+    const grip = el.querySelector('.kc-grip');
+    grip.addEventListener('pointerdown', (e) => {
+      if (ctx.readOnly) return; grip.setPointerCapture(e.pointerId); const sy = e.clientY; const h0 = block.h;
+      const mv = (ev) => { block.h = Math.max(240, Math.min(1600, h0 + ev.clientY - sy)); box.style.height = block.h + 'px'; };
+      const up = () => { grip.removeEventListener('pointermove', mv); grip.removeEventListener('pointerup', up); ctx.changed(); };
+      grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', up);
+    });
+    return el;
   }
 
   /* ================= 자유 캔버스 ================= */
@@ -270,7 +303,10 @@
     const root = document.createElement('div'); root.className = 'kk';
     host.innerHTML = ''; host.appendChild(root);
     let menu = null; let timer = null; let toolbar = null;
-    const ctx = { readOnly: state.readOnly, changed: () => changed(), toast: opts.toast || ((t) => alert(t)) };
+    const ctx = {
+      readOnly: state.readOnly, changed: () => changed(), toast: opts.toast || ((t) => alert(t)),
+      insertMarkdown: (afterId, md) => { let after = afterId; for (const b of MD.fromMarkdown(md).blocks) { insertAfter(after, b); after = b.id; } changed(); },
+    };
 
     function changed() {
       clearTimeout(timer);
@@ -315,6 +351,8 @@
         n.tabIndex = 0;
       } else if (b.type === 'canvas') {
         n.innerHTML = handle; n.appendChild(Canvas(b, ctx));
+      } else if (b.type === 'mindmap') {
+        n.innerHTML = handle; n.appendChild(MindBlock(b, ctx));
       }
       return n;
     }
@@ -336,10 +374,11 @@
     function setType(b, type) {
       const t = textOf(b.id); if (t) b.html = MD.cleanHtml(t.innerHTML);
       if (type === b.type) return;
-      if (['divider', 'image', 'canvas'].includes(type)) {
+      if (['divider', 'image', 'canvas', 'mindmap'].includes(type)) {
         const empty = !MD.htmlToText(b.html || '').trim();
         const nb = { id: uid(), type };
         if (type === 'canvas') nb.canvas = { h: 420, view: { x: 0, y: 0, z: 1 }, items: [] };
+        if (type === 'mindmap') { nb.h = 440; nb.map = MD.mapFromOutline('', empty ? '중심 주제' : MD.htmlToText(b.html).trim().slice(0, 80)); }
         if (type === 'image') { addImage(b.id, empty); return; }
         if (empty && TEXT_TYPES.includes(b.type)) { const i = idx(b.id); state.blocks[i] = nb; nodeOf(b.id).replaceWith(blockEl(nb)); }
         else insertAfter(b.id, nb);

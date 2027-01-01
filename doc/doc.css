@@ -24,7 +24,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .wrap{display:flex;height:calc(100vh - 96px);min-height:0}
 body.embed .wrap{height:calc(100vh - 44px)}
 .list{width:300px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:#fbfcfc}
-.list .tools{padding:12px;display:flex;gap:8px;border-bottom:1px solid var(--line)}
+.list .tools{padding:12px;display:flex;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line)}
+.list .tools input{flex:1 1 100%!important}
+.list .tools .btn{flex:1}
 .list .tools input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--pri);background:var(--pri);color:#fff;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer;white-space:nowrap}
 .btn.line{background:#fff;color:var(--pri)}
@@ -131,4 +133,60 @@ body.embed .wrap{height:calc(100vh - 44px)}
   .kk{padding-left:0}
   .kk-h{display:none}
   .kc-bar button span{display:none}
+}
+/* 마인드맵 블록 */
+.kmb{overflow:hidden}
+.kmb-box{position:relative}
+.kmb-box .km{min-height:0;border-radius:10px 10px 0 0}
+.kk-b.t-mindmap{align-items:stretch}
+
+/* 목록의 종류 표시 */
+.item .kind{font-size:11px;font-weight:700;color:var(--pri);background:var(--pri-soft);padding:1px 6px;border-radius:6px;margin-right:6px;vertical-align:1px}
+
+/* 마인드맵 문서 화면 */
+.wrap.mapmode .pane{overflow:hidden;display:flex}
+.mpage{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+.mhead{display:flex;align-items:center;gap:10px;padding:10px 16px 6px;flex-wrap:wrap}
+.mtitle{flex:1;min-width:160px;border:0;outline:0;font-size:22px;font-weight:800;letter-spacing:-.02em;padding:0}
+.mtitle::placeholder{color:#c4ccc9}
+.mfolder{border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:13px;width:130px}
+.msave{font-size:12px;color:var(--sub)}
+.mtools{display:flex;gap:6px;align-items:center;padding:0 16px 8px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line)}
+.mtools::-webkit-scrollbar{display:none}
+.mtools .btn{flex:none}
+.mhelp{font-size:12px;color:#98a29f;white-space:nowrap;margin-left:6px}
+.mbox{flex:1;min-height:0;position:relative}
+.mbox .km{position:absolute;inset:0;min-height:0}
+.mpage .back{display:none}
+
+/* 작은 창 */
+.sheet-bg{position:fixed;inset:0;background:rgba(15,25,22,.38);z-index:80;display:flex;align-items:center;justify-content:center;padding:16px}
+.sheet{background:#fff;border-radius:14px;width:480px;max-width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,.2)}
+.sh-h{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+.sh-h b{font-size:16px}
+.sh-x{border:0;background:none;font-size:22px;color:var(--sub);cursor:pointer;line-height:1}
+.sh-b{padding:16px 18px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.sh-list{display:flex;flex-direction:column}
+.sh-list button{border:0;border-bottom:1px solid var(--line);background:none;text-align:left;padding:11px 4px;cursor:pointer;display:flex;flex-direction:column}
+.sh-list button:last-child{border-bottom:0}
+.sh-list button span{font-size:12px;color:var(--sub)}
+.sh-list button:hover b{color:var(--pri)}
+.sh-drop{border:2px dashed #c9d6d2;border-radius:12px;padding:22px 16px;text-align:center;cursor:pointer;display:flex;flex-direction:column;gap:6px;background:#fbfcfc}
+.sh-drop span{font-size:13px;color:var(--sub)}
+.sh-drop.on{border-color:var(--pri);background:var(--pri-soft)}
+.sh-or{text-align:center;font-size:12px;color:var(--sub);margin-top:4px}
+.sh-b textarea,.sh-b select,.sh-b input[type=date]{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff}
+.sh-row{display:flex;gap:8px;align-items:center}
+.sh-l{font-size:13px;font-weight:700;margin-top:4px}
+.sh-p{margin:0;font-size:14px}
+.sh-s{margin:0;font-size:12px;color:var(--sub)}
+.sh-pre{background:var(--bg);border-radius:8px;padding:10px;font-size:12px;max-height:160px;overflow:auto;white-space:pre-wrap;margin:0}
+.sh-act{display:flex;justify-content:flex-end;margin-top:6px}
+@media (max-width:820px){
+  .wrap.mapmode{height:calc(100dvh - 96px);min-height:0}
+  body.embed .wrap.mapmode{height:calc(100dvh - 44px)}
+  .wrap.mapmode .list{display:none}
+  .mpage .back{display:inline-block;margin:0}
+  .mhelp{display:none}
+  .mtitle{font-size:19px}
 }

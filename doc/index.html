@@ -8,39 +8,46 @@
 <link rel="manifest" href="/doc/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
-<link rel="stylesheet" href="/doc/doc.css?v=1">
+<link rel="stylesheet" href="/doc/doc.css?v=2">
+<link rel="stylesheet" href="/doc/kkum-mindmap.css?v=1">
 </head>
 <body>
 <header class="top" id="top">
-  <div class="brand">꿈문서<small>블록 + 자유 캔버스</small></div>
+  <div class="brand">꿈문서<small>블록 + 자유 캔버스 + 마인드맵</small></div>
   <span class="save" id="save"></span>
 </header>
 <nav class="tabs" style="position:relative">
   <div class="scroll" id="tabs">
     <button data-v="all" class="on" type="button">모든 문서</button>
     <button data-v="recent" type="button">최근</button>
+    <button data-v="maps" type="button">마인드맵</button>
     <button data-v="trash" type="button">휴지통</button>
   </div>
   <button class="burger" id="burger" type="button" aria-label="전체 메뉴"><span></span><span></span><span></span></button>
   <div class="menu" id="menu" hidden>
     <button id="mNew" type="button">새 문서 만들기</button>
+    <button id="mNewMap" type="button">새 마인드맵 만들기</button>
+    <button id="mImport" type="button">마인드맵 가져오기 (씽크와이즈 XML·텍스트 등)</button>
     <button data-v="all" type="button">모든 문서</button>
     <button data-v="recent" type="button">최근 문서</button>
     <button data-v="trash" type="button">휴지통</button>
+    <a href="/map/" target="_top">꿈맵 (마인드맵만 따로)</a>
     <a href="/hub/" target="_top">드림퀘스트온 (대화·작업)</a>
     <a href="/" target="_top">목행성 간트</a>
   </div>
 </nav>
 <div class="wrap" id="wrap">
   <aside class="list">
-    <div class="tools"><input id="q" type="search" placeholder="문서 찾기"><button class="btn" id="new" type="button">＋ 새 문서</button></div>
+    <div class="tools"><input id="q" type="search" placeholder="문서 찾기"><button class="btn" id="new" type="button">＋ 새 문서</button><button class="btn plain" id="imp" type="button" title="씽크와이즈 XML·텍스트, FreeMind, XMind 가져오기">가져오기</button></div>
     <div class="items" id="items"><div class="empty">불러오는 중입니다…</div></div>
   </aside>
   <section class="pane" id="pane"><div class="empty">왼쪽에서 문서를 고르거나 새 문서를 만들어 주세요.</div></section>
 </div>
 <div class="toast" id="toast" hidden></div>
-<script src="/doc/kkum-md.js?v=1"></script>
-<script src="/doc/kkum-editor.js?v=1"></script>
-<script src="/doc/doc.js?v=1"></script>
+<script src="/doc/kkum-md.js?v=2"></script>
+<script src="/doc/kkum-mindmap.js?v=1"></script>
+<script src="/doc/kkum-mapio.js?v=1"></script>
+<script src="/doc/kkum-editor.js?v=2"></script>
+<script src="/doc/doc.js?v=2"></script>
 </body>
 </html>

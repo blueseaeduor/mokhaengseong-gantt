@@ -1,0 +1,46 @@
+/* 꿈맵 편집기 */
+.km{position:relative;display:flex;flex-direction:column;height:100%;min-height:360px;background:#fbfaf6;outline:none;overflow:hidden;font-family:Pretendard,'Malgun Gothic',sans-serif}
+.km-bar{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid #e6e2d6;background:#fff;overflow-x:auto;scrollbar-width:none;flex:0 0 auto}
+.km-bar::-webkit-scrollbar{display:none}
+.km-bar button{flex:0 0 auto;border:0;background:none;padding:6px 9px;font:inherit;font-size:13px;color:#2b2b2b;cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent}
+@media (hover:hover){.km-bar button:hover{border-bottom-color:#186254;color:#186254}}
+.km-bar .km-color{width:20px;height:20px;padding:0;border-radius:50%;background:var(--c);border:2px solid #fff;box-shadow:0 0 0 1px #d8d3c4}
+.km-bar button.km-color{border-bottom:2px solid #fff}
+@media (hover:hover){.km-bar .km-color:hover{box-shadow:0 0 0 2px var(--c)}}
+.km-sep{flex:0 0 1px;height:18px;background:#e6e2d6;margin:0 4px}
+.km-stage{position:relative;flex:1;overflow:hidden;cursor:grab;touch-action:none;background-image:radial-gradient(#e7e3d6 1px,transparent 1px);background-size:22px 22px}
+.km-stage:active{cursor:grabbing}
+.km-lines,.km-world{position:absolute;left:0;top:0;transform-origin:0 0;overflow:visible}
+.km-lines{width:1px;height:1px;pointer-events:none}
+.km-node{position:absolute;white-space:nowrap;user-select:none;cursor:pointer;display:flex;align-items:center;gap:5px;max-width:320px;line-height:1.35}
+.km-node .km-t{overflow:hidden;text-overflow:ellipsis;outline:none;min-width:12px}
+.km-node .km-t[contenteditable]{white-space:pre-wrap;overflow:visible;cursor:text;user-select:text;min-width:40px}
+.km-node.d0{padding:12px 22px;border-radius:14px;background:#186254;color:#fff;font-size:19px;font-weight:800}
+.km-node.d1{padding:8px 14px;border-radius:10px;background:#fff;border:2px solid var(--bc);color:#1d1d1d;font-size:15px;font-weight:700}
+.km-node.d2,.km-node.d3{padding:4px 6px 5px;color:#262626;font-size:14px;border-radius:6px}
+.km-node.d3{font-size:13px;color:#444}
+.km-node.sel{box-shadow:0 0 0 3px rgba(240,180,76,.55)}
+.km-node.d2.sel,.km-node.d3.sel{background:rgba(240,180,76,.18)}
+.km-node.km-drop{box-shadow:0 0 0 3px #1c7ed6}
+.km-node.km-dragsrc{opacity:.35}
+.km-ghost{position:absolute;pointer-events:none;opacity:.85;z-index:20}
+.km-b{font-size:12px;color:#8a8474;text-decoration:none}
+a.km-b:hover{color:#1c7ed6}
+.km-date{font-size:11px;color:#186254;background:rgba(24,98,84,.1);padding:1px 6px;border-radius:8px;font-weight:600}
+.km-node.d0 .km-date{background:rgba(255,255,255,.2);color:#fff}
+.km-node.d0 .km-b{color:rgba(255,255,255,.8)}
+.km-more{font-size:11px;font-weight:700;color:#fff;background:var(--bc);padding:1px 6px;border-radius:9px}
+.km-panel{position:absolute;right:10px;top:54px;width:270px;max-width:calc(100% - 20px);background:#fff;border:1px solid #e0dccf;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.12);padding:12px;z-index:10;display:flex;flex-direction:column;gap:4px}
+.km-panel[hidden]{display:none}
+.km-ph{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.km-ph b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.km-ph button{border:0;background:none;font-size:20px;cursor:pointer;color:#888}
+.km-panel label{font-size:12px;color:#7a7466;margin-top:4px}
+.km-panel textarea,.km-panel input{width:100%;box-sizing:border-box;border:1px solid #ddd8ca;border-radius:8px;padding:7px 9px;font:inherit;font-size:13px}
+.km-dates{display:flex;gap:6px}.km-dates>div{flex:1;display:flex;flex-direction:column}
+.km-pm{font-size:12px;color:#186254;margin-top:6px}
+@media (max-width:720px){
+  .km-bar button{padding:7px 8px;font-size:13px}
+  .km-node.d0{font-size:17px;padding:10px 16px}
+  .km-panel{left:10px;right:10px;width:auto;top:auto;bottom:10px}
+}
